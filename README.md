@@ -1,0 +1,79 @@
+# STRATA Studio
+
+Antigravity plugin (`MCP Server` + `MCP App`) and standalone Web studio for ComfyUI LoRA preset management, weight debugging, live workflow progress tracking, run gallery browsing, and composition playbooks.
+
+## Features (v0.6.9)
+
+### 01 LORA — Stack, Sweeps, Compare & Gallery
+- **Zero workflow rewiring**: Automatically parses active LoRA nodes from API-format workflows or captured ComfyUI `/history` runs (`HanaLoRAManager`, `Lora Loader (LoraManager)`, `Power Lora Loader (rgthree)`, and chained `LoraLoader` / `LoraLoaderModelOnly` nodes).
+- **Preset sync**: Reads and writes `hana-lora-presets-v1.json` to ComfyUI `/userdata/` when online, with local persistence in `${PLUGIN_DATA}/presets.json`.
+- **Same-seed rerun & single-LoRA weight sweep**: Lock a seed and rerun with adjusted weights, or sweep one LoRA across a weight list (e.g. `0.3, 0.5, 0.7, 0.9`).
+- **Skip second-pass fast compare**: Automatically detects two-pass workflows and lets you skip upscale/refinement passes for fast first-pass comparisons, with 1-click full second-pass rerun.
+- **Side-by-side A/B compare**: Inspect full-resolution runs with synced or independent zoom/pan (`Ctrl+Wheel`, `Wheel`, `Shift+Wheel`, drag), highlighted LoRA weight diffs, and one-click config restore.
+- **Date-filtered Run Gallery (`// GALLERY`)**: Combines local output images and ComfyUI history with fast header-only PNG metadata parsing (NaN/Infinity-safe), date chips, search, pagination, and 1-click direct workflow capture (`app_load_workflow({ imagePath })`).
+- **Smooth resizable split panes & server WebP thumbnails**: Horizontal and vertical draggable splitters with `rAF` coalescing, drag-time background pause, and optional server-side disk-cached WebP thumbnails (`maxWidth` / `?w=`) while keeping full-resolution originals for A/B compare and lightbox preview.
+
+### 02 流程 — Live Workflow Progress & Node Outputs
+- **Real-time WebSocket tracking**: Tracks topological node execution order, active sampling steps, cached nodes, live latent preview images, and per-node output images.
+- **Persistent global status bar**: Shows active/queued workflow progress across all tabs with 1-click jump to details.
+- **Safe targeted/global abort**: Interrupts currently running tasks via `/interrupt` or removes queued tasks via `POST /queue { delete: [...] }` without accidentally killing unrelated jobs.
+
+### 03 构图 — Composition Atlas & Playbooks
+- **16 curated compositions** with SVG diagrams, tagged playable sub-variants, pitfalls, and copyable/attachable framing guides.
+- **Custom playbooks & exemplar library**: Create, clone, edit, and delete custom playbooks; collect completed runs or uploaded local images (drag-drop / paste / file picker) as exemplars.
+- **Local atlas browser**: Indexes diagrams under `<workspaceDir>/构图图鉴` with category filters, search, pagination, and starring.
+
+### Conversation Bridge & Embedded Web UI
+- **Synced attachment staging bar**: Stage active workflow, presets, history/gallery workflows, comparison runs, playbooks, and preview items to send as chat context inside Antigravity (`updateModelContext`).
+- **Dual-mode single codebase**: The same bundle powers both the Antigravity MCP App iframe and an embedded HTTP Web UI (`http://127.0.0.1:8788`) with mobile/tablet-friendly controls and directory browsing.
+
+## Prerequisites
+
+- **Node.js 22+**
+- **ComfyUI** (default `http://127.0.0.1:8188`) for live LoRA listing, history capture, WebSocket progress, and reruns
+- **Optional: Python 3.12 + Pillow** for server-side disk-cached WebP thumbnails (automatically detected via `STRATA_PYTHON`, `uv` Python 3.12, or `python`/`python3`; gracefully falls back to original images if unavailable)
+
+## Build & Test
+
+```bash
+npm install
+npm run build
+npm test
+```
+
+Both `tests/test-workflow.mjs` and `tests/test-mcp-e2e.mjs` are self-contained and generate synthetic fixtures in temporary directories.
+
+## Running
+
+### As an Antigravity Plugin
+1. Run `npm install && npm run build` inside the plugin directory so `dist/server.mjs` and `dist/app.html` are generated.
+2. Open the plugin in Antigravity (`mcp_config.json` launches `dist/server.mjs` with `${PLUGIN_DATA}`).
+3. Configure your **ComfyUI URL**, **Workspace Directory**, and **Output Directory** from the **⚙ Settings** dialog (using the built-in folder picker or browser).
+
+### As a Standalone Web App
+```bash
+npm run web
+```
+Or on Windows, double-click `start-web.bat` (you can pass extra CLI flags such as `--workspace-dir "/path/to/workspace"`).
+
+## Environment Variables & CLI Flags
+
+| Option | Description |
+| --- | --- |
+| `--data-dir <path>` | Override persistent data directory (state, presets, exemplars, thumbnail cache). |
+| `--workspace-dir <path>` | Set initial workspace directory (defaults to current working directory). |
+| `--web-only` | Run only the HTTP Web server without MCP stdio transport. |
+| `--web-port <port>` | Set embedded/standalone Web server port (default `8788`). |
+| `--web-host <host>` | Set bind host for Web server (default `127.0.0.1`). |
+| `--no-web` | Disable the embedded Web server when running in MCP mode. |
+| `--no-comfy-ws` | Disable background ComfyUI WebSocket connection. |
+| `STRATA_PYTHON` | Explicit Python executable path (with Pillow) for server-side WebP thumbnails. |
+
+## Notes
+
+- UI-format ComfyUI workflow JSONs must either be exported via *Save (API Format)* or captured from **最近跑图历史** / **跑图记录** after running once in ComfyUI.
+- The `Saira` font in `assets/fonts/Saira.ttf` is licensed under the SIL Open Font License (`assets/fonts/Saira-OFL.txt`).
+
+## License
+
+[MIT](LICENSE)

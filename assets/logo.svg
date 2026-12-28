@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- Background badge frame with 10% margin and cut corner -->
+  <polygon points="14,14 114,14 114,96 96,114 14,114" fill="#161616" stroke="#EDEDED" stroke-width="3"/>
+  <!-- Top tri-color micro strip -->
+  <rect x="26" y="28" width="25" height="4" fill="#FF00F0"/>
+  <rect x="51" y="28" width="26" height="4" fill="#FFFA00"/>
+  <rect x="77" y="28" width="25" height="4" fill="#00FFA2"/>
+  <!-- Stacked LoRA strata bars -->
+  <polygon points="26,44 102,44 102,52 94,60 26,60" fill="#EDEDED"/>
+  <polygon points="26,67 102,67 102,75 94,83 26,83" fill="#FFFA00"/>
+  <polygon points="26,90 80,90 80,98 74,104 26,104" fill="#EDEDED" fill-opacity="0.72"/>
+  <rect x="86" y="90" width="16" height="14" fill="none" stroke="#FFFA00" stroke-width="3"/>
+</svg>

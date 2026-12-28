@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>STRATA Studio</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body class="ef">
+  <div class="ef-tri ef-in-sweep" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="cmd-bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
+        <polygon points="2,2 26,2 26,21 21,26 2,26" stroke="currentColor" stroke-width="2"/>
+        <polygon points="6,7 22,7 22,11 6,11" fill="#EDEDED"/>
+        <polygon points="6,14 22,14 22,18 6,18" fill="#FFFA00"/>
+        <rect x="6" y="21" width="10" height="2" fill="#EDEDED"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-top">STRATA</span>
+        <span class="brand-sub">LORA STUDIO</span>
+      </div>
+    </div>
+
+    <nav class="mode-switch" aria-label="视图切换">
+      <button id="mode-lora" class="mode-btn active" type="button">01 LORA</button>
+      <button id="mode-flow" class="mode-btn" type="button">02 流程<span id="flow-live-dot" class="flow-live-dot hidden" aria-hidden="true"></span></button>
+      <button id="mode-comp" class="mode-btn" type="button">03 构图</button>
+    </nav>
+
+    <div class="cmd-spacer"></div>
+
+    <div id="status-pill" class="status-pill offline" title="ComfyUI 连接状态">
+      <span class="status-dot"></span>
+      <span id="status-label">检查中</span>
+    </div>
+
+    <button id="btn-web-open" class="cmd-btn web-launch-btn hidden" type="button" title="启动并在浏览器打开 STRATA Web 端"><span class="web-sq" aria-hidden="true"></span>Web端</button>
+    <button id="btn-source" class="cmd-btn" type="button" title="捕获最近跑图或载入工作流">工作流</button>
+    <button id="btn-theme" class="cmd-btn icon-only" type="button" title="切换明暗主题" aria-label="切换明暗主题">◐</button>
+    <button id="btn-settings" class="cmd-btn icon-only" type="button" title="设置" aria-label="设置">⚙</button>
+  </header>
+
+  <section id="global-run-bar" class="global-run-bar is-idle" aria-label="全局运行状态">
+    <div class="grb-row">
+      <span class="grb-dot" aria-hidden="true"></span>
+      <span class="eyebrow grb-tag">// LIVE</span>
+      <span id="grb-empty-text" class="grb-empty-text">当前无运行中工作流</span>
+      <div id="grb-active-info" class="grb-active-info hidden">
+        <span id="grb-badge" class="flow-status-badge st-running">运行中</span>
+        <span id="grb-title" class="grb-title"></span>
+        <span id="grb-meta" class="grb-meta"></span>
+      </div>
+      <div id="grb-actions" class="grb-actions hidden">
+        <button id="btn-global-run-abort" class="ef-btn danger grb-abort-btn" type="button" title="中止当前运行中的工作流"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
+        <button id="btn-global-run-detail" class="ef-btn go grb-detail-btn" type="button" title="跳转到 02 流程查看实时节点进度与出图">查看详情</button>
+      </div>
+    </div>
+    <div id="grb-track" class="grb-track hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="grb-fill" class="grb-fill" style="width:0%"></div>
+    </div>
+  </section>
+
+  <main class="studio-main">
+    <section class="pane-stack" aria-label="LoRA 堆叠与参数">
+      <!-- Workflow Source Strip -->
+      <div class="wf-strip">
+        <div class="wf-meta">
+          <div class="eyebrow">// WORKFLOW</div>
+          <div id="wf-title" class="wf-title">未载入工作流</div>
+          <div id="wf-sub" class="fields">点击右上角「工作流」捕获最近跑图或选择本地 API 工作流</div>
+        </div>
+        <div class="wf-actions">
+          <button id="btn-attach-wf" class="ef-btn" type="button" title="将当前工作流附带到聊天输入框">附带</button>
+          <button id="btn-source-inline" class="ef-btn" type="button">切换来源</button>
+        </div>
+      </div>
+
+      <!-- Preset Toolbar -->
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">// PRESET</div>
+          <h2 class="sec-title">预设与 LoRA 栈</h2>
+        </div>
+        <div class="preset-head-actions">
+          <button id="btn-attach-preset" class="ef-btn" type="button" title="将当前预设与 LoRA 栈附带到聊天输入框">附带预设</button>
+          <span id="stack-counter" class="tag">00 / 00</span>
+        </div>
+      </div>
+
+      <div class="preset-bar">
+        <div id="dd-preset" class="ef-dd preset-dd" data-dd="preset"></div>
+        <button id="btn-preset-save" class="ef-btn" type="button" title="覆盖保存当前预设">保存</button>
+        <button id="btn-preset-saveas" class="ef-btn" type="button" title="另存为新预设">另存</button>
+        <button id="btn-preset-new" class="ef-btn" type="button" title="新建空白配置">新建</button>
+        <button id="btn-preset-del" class="ef-btn danger" type="button" title="删除当前预设">删除</button>
+      </div>
+
+      <div class="stack-toolbar">
+        <span id="dirty-badge" class="dirty-badge hidden">未保存变更</span>
+        <div class="spacer"></div>
+        <button id="btn-skip-second" class="ef-chip is-toggle hidden" type="button" aria-pressed="true" title="跳过二采放大，仅跑一采底图做极速对比">跳过二采 · 极速</button>
+        <button id="btn-open-lib" class="ef-btn go" type="button">+ 模型库</button>
+      </div>
+
+      <!-- Ordered LoRA Stack List -->
+      <div id="stack-list" class="stack-list" role="list"></div>
+
+      <!-- Prompt & Seed Collapsible -->
+      <div class="sub-panel">
+        <div class="seed-row">
+          <div class="eyebrow inline-eyebrow">// SEED</div>
+          <input id="seed-input" class="ef-input mono" type="number" step="1" aria-label="种子" />
+          <button id="btn-lock-seed" class="ef-chip is-toggle active" type="button" aria-pressed="true"><svg class="ef-ico ef-ico-on" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,3 5.5,2 8.5,2 9.5,3 9.5,6.5" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.18"/><rect x="6.2" y="8.4" width="1.6" height="2.3" fill="currentColor"/></svg><svg class="ef-ico ef-ico-off" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,2.8 5.5,1.8 8.5,1.8 9.5,2.8 9.5,4.2" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="none"/><line x1="5.2" y1="9.5" x2="8.8" y2="9.5" stroke="currentColor" stroke-width="1.4"/></svg><span id="lock-seed-label">已锁定</span></button>
+          <button id="btn-rand-seed" class="ef-btn" type="button" title="生成新随机种子">随机</button>
+        </div>
+
+        <button id="btn-toggle-prompt" class="prompt-toggle" type="button" aria-expanded="false" aria-controls="prompt-body">
+          <span class="eyebrow">// PROMPT</span>
+          <span id="prompt-preview" class="prompt-preview">无提示词内容</span>
+          <span id="prompt-caret" class="caret">
+            <span id="prompt-caret-label">展开</span>
+            <span class="caret-glyph" aria-hidden="true">▾</span>
+          </span>
+        </button>
+        <div id="prompt-body" class="ef-collapse" aria-hidden="true">
+          <div class="ef-collapse-inner">
+            <div class="prompt-body-pad">
+              <textarea id="prompt-input" class="ef-textarea" rows="5" placeholder="正向提示词..."></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Weight Sweep Control -->
+      <div class="sub-panel sweep-panel">
+        <div class="section-head tight">
+          <div>
+            <div class="eyebrow">// WEIGHT SWEEP</div>
+            <h3 class="sec-subtitle">单 LoRA 权重扫描</h3>
+          </div>
+          <button id="btn-toggle-sweep" class="ef-chip" type="button" aria-expanded="false" aria-controls="sweep-body">
+            <span id="sweep-toggle-label">展开</span>
+            <span class="caret-glyph" aria-hidden="true">▾</span>
+          </button>
+        </div>
+        <div id="sweep-body" class="ef-collapse" aria-hidden="true">
+          <div class="ef-collapse-inner">
+            <div class="sweep-body-pad">
+              <div class="sweep-grid">
+                <div class="field-group">
+                  <span class="eyebrow">目标 LoRA</span>
+                  <div id="dd-sweep" class="ef-dd" data-dd="sweep"></div>
+                </div>
+                <label class="field-group">
+                  <span class="eyebrow">权重列表（逗号分隔，最多 8 个）</span>
+                  <input id="sweep-weights" class="ef-input mono" type="text" value="0.3, 0.5, 0.7, 0.9" />
+                </label>
+              </div>
+              <div class="sweep-presets">
+                <button class="ef-chip sweep-quick" data-vals="0.2, 0.4, 0.6, 0.8" type="button">0.2–0.8</button>
+                <button class="ef-chip sweep-quick" data-vals="0.3, 0.5, 0.7, 0.9" type="button">0.3–0.9</button>
+                <button class="ef-chip sweep-quick" data-vals="0.4, 0.6, 0.8, 1.0" type="button">0.4–1.0</button>
+                <button class="ef-chip sweep-quick" data-vals="0.25, 0.5, 0.75" type="button">三档</button>
+                <div class="spacer"></div>
+                <button id="btn-run-sweep" class="ef-btn go" type="button">运行权重扫描</button>
+              </div>
+              <p class="hint">扫描时将自动锁定当前种子，方便在下方对比记录里并排查看单一权重变化。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="split-lora" class="ef-splitter" role="separator" aria-orientation="vertical" aria-label="调整 LoRA 栈与对比记录宽度比例" tabindex="0" title="拖动调整左右分屏宽度（双击重置）"></div>
+
+    <section class="pane-runs" aria-label="跑图对比与跑图记录">
+      <div class="runs-compare-pane">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">// RUNS</div>
+            <h2 class="sec-title">对比记录</h2>
+          </div>
+          <div class="runs-head-actions">
+            <span id="runs-counter" class="fields">0 条</span>
+            <button id="btn-open-compare" class="ef-btn" type="button" disabled>A/B 对比</button>
+          </div>
+        </div>
+        <div id="runs-strip" class="runs-strip"></div>
+      </div>
+
+      <div id="split-runs-v" class="ef-splitter-h" role="separator" aria-orientation="horizontal" aria-label="调整对比记录与跑图记录上下比例" tabindex="0" title="上下拖动调整分屏比例（双击重置）"></div>
+
+      <div class="runs-gallery-pane">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">// GALLERY</div>
+            <h2 class="sec-title">跑图记录</h2>
+          </div>
+          <div class="runs-head-actions">
+            <span id="gallery-counter" class="fields">0 张</span>
+            <button id="btn-gallery-refresh" class="ef-btn" type="button" title="刷新跑图记录">刷新</button>
+          </div>
+        </div>
+        <div class="gallery-toolbar">
+          <div id="gallery-date-chips" class="gallery-date-chips"></div>
+          <div class="gallery-filter-row">
+            <div id="dd-gallery-date" class="ef-dd gallery-date-dd" data-dd="gallery-date"></div>
+            <input id="gallery-search" class="ef-input gallery-search" type="search" placeholder="搜索文件名 / 标题..." />
+          </div>
+        </div>
+        <div id="gallery-strip" class="runs-strip gallery-strip"></div>
+        <div id="gallery-pager" class="gallery-pager hidden">
+          <button id="gallery-prev" class="ef-btn" type="button">← 上一页</button>
+          <span id="gallery-page-info" class="fields">1 / 1</span>
+          <button id="gallery-next" class="ef-btn" type="button">下一页 →</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mode 02: Workflow Progress & Node Output Preview -->
+  <main id="flow-main" class="flow-main hidden" aria-label="跑图流程进度与节点预览">
+    <div class="flow-header">
+      <div class="flow-toolbar">
+        <div class="field-group flow-run-pick">
+          <span class="eyebrow">// TARGET RUN</span>
+          <div id="dd-flow-run" class="ef-dd cmp-dd" data-dd="flow-run"></div>
+        </div>
+        <button id="btn-flow-live" class="ef-btn flow-live-btn" type="button" title="切换到当前正在运行的工作流"><span class="live-sq" aria-hidden="true"></span>运行中</button>
+        <button id="btn-flow-abort" class="ef-btn danger flow-abort-btn hidden" type="button" title="中止当前流程运行"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
+        <button id="btn-flow-refresh" class="ef-btn" type="button" title="刷新节点状态与出图">刷新</button>
+      </div>
+      <div class="flow-filter-row">
+        <div id="flow-filter-chips" class="filter-chip-row">
+          <button class="ef-chip active" data-ffilter="key" type="button">关键与出图</button>
+          <button class="ef-chip" data-ffilter="images" type="button">仅有图节点</button>
+          <button class="ef-chip" data-ffilter="all" type="button">全部节点</button>
+        </div>
+        <span id="flow-ws-tag" class="flow-ws-tag">WS 待命</span>
+      </div>
+      <div class="flow-progress-strip">
+        <div class="flow-progress-meta">
+          <span id="flow-status-badge" class="flow-status-badge st-idle">待命</span>
+          <span id="flow-node-count" class="fields">0 / 0 节点</span>
+          <span id="flow-step-text" class="flow-step-text"></span>
+        </div>
+        <div class="flow-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="flow-bar-fill" class="flow-bar-fill" style="width:0%"></div>
+        </div>
+      </div>
+    </div>
+    <div id="flow-nodes" class="flow-nodes" role="list"></div>
+  </main>
+
+  <!-- Mode 03: Composition Atlas & Playbooks -->
+  <main id="comp-main" class="comp-main hidden" aria-label="构图宝典与图鉴">
+    <div class="comp-topbar">
+      <div class="tabs comp-subtabs">
+        <button id="ctab-curated" class="ef-tab active" type="button">精选构图宝典</button>
+        <button id="ctab-atlas" class="ef-tab" type="button">本地全量图鉴 <span id="atlas-total-badge" class="tab-count">0</span></button>
+      </div>
+    </div>
+
+    <!-- Curated View -->
+    <div id="comp-curated-view" class="comp-curated-view">
+      <div class="comp-left">
+        <div class="comp-filters">
+          <input id="comp-search" class="ef-input" type="search" placeholder="搜索构图名、玩法、避坑..." />
+          <div id="comp-tag-chips" class="filter-chip-row"></div>
+          <div id="comp-ratio-chips" class="filter-chip-row"></div>
+        </div>
+        <div id="comp-grid" class="comp-grid" role="list"></div>
+      </div>
+
+      <div id="split-comp" class="ef-splitter" role="separator" aria-orientation="vertical" aria-label="调整构图列表与详情宽度比例" tabindex="0" title="拖动调整左右分屏宽度（双击重置）"></div>
+
+      <div id="comp-detail" class="comp-detail"></div>
+    </div>
+
+    <!-- Full Local Atlas View -->
+    <div id="comp-atlas-view" class="comp-atlas-view hidden">
+      <div class="comp-filters">
+        <div class="atlas-filter-top">
+          <input id="atlas-search" class="ef-input" type="search" placeholder="搜索 361 张本地图鉴..." />
+          <button id="atlas-star-only" class="ef-chip" type="button">★ 收藏</button>
+        </div>
+        <div id="atlas-cat-chips" class="filter-chip-row"></div>
+      </div>
+      <div id="atlas-grid" class="atlas-grid"></div>
+      <div class="atlas-pager">
+        <button id="atlas-prev" class="ef-btn" type="button">← 上一页</button>
+        <span id="atlas-page-info" class="fields">1 / 1</span>
+        <button id="atlas-next" class="ef-btn" type="button">下一页 →</button>
+      </div>
+    </div>
+  </main>
+
+  <section id="attached-bar" class="attached-bar hidden" aria-label="已附带到对话的上下文">
+    <div class="att-head">
+      <span class="eyebrow">// ATTACHED</span>
+      <span id="att-count" class="att-count mono">0</span>
+      <span class="att-hint" title="反重力聊天框内点 × 移除不会反向通知插件；请在此处点 × 或清空以同步移除">在此点 × 可同步取消</span>
+      <button id="btn-att-clear" class="ef-btn danger att-clear-btn" type="button" title="清空所有已附带项并同步清空聊天框">清空附带</button>
+    </div>
+    <div id="att-chips" class="att-chips"></div>
+  </section>
+
+  <footer id="bar-lora" class="action-bar">
+    <button id="btn-rerun" class="ef-btn go run-primary" type="button">重跑当前配置</button>
+    <button id="btn-interrupt" class="ef-btn danger hidden" type="button"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
+    <div class="spacer"></div>
+    <button id="btn-attach-ctx" class="ef-btn hidden" type="button" title="将当前 LoRA 配置附带到下一条对话">附带到对话</button>
+    <button id="btn-ask-review" class="ef-btn hidden" type="button" title="发消息请助手评估最新对比结果">请 AI 评估</button>
+  </footer>
+
+  <footer id="bar-flow" class="action-bar hidden">
+    <button id="btn-flow-rerun" class="ef-btn go run-primary" type="button">重跑当前配置</button>
+    <button id="btn-flow-interrupt" class="ef-btn danger hidden" type="button"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
+    <div class="spacer"></div>
+    <button id="btn-flow-sync" class="ef-btn" type="button">刷新节点</button>
+  </footer>
+
+  <footer id="bar-comp" class="action-bar hidden">
+    <div id="comp-selected-summary" class="comp-bar-summary">未选玩法</div>
+    <div class="spacer"></div>
+    <button id="btn-comp-copy" class="ef-btn" type="button">复制指令</button>
+    <button id="btn-comp-attach" class="ef-btn hidden" type="button" title="将所选构图玩法与参考图附带到下一条对话">附带到对话</button>
+    <button id="btn-comp-ask" class="ef-btn go hidden" type="button" title="直接发给助手按此构图出图">按此构图出图</button>
+  </footer>
+
+  <!-- Library Dialog -->
+  <dialog id="dlg-lib" class="ef-dialog wide">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// MODEL LIBRARY</div>
+        <h3 class="dlg-title">本地 LoRA 模型库</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-lib" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="lib-controls">
+      <input id="lib-search" class="ef-input" type="search" placeholder="搜索文件名或子目录..." />
+      <button id="lib-fav-only" class="ef-chip" type="button">★ 收藏</button>
+    </div>
+    <div id="lib-folders" class="folder-chips"></div>
+    <div id="lib-list" class="lib-list"></div>
+  </dialog>
+
+  <!-- Source Dialog -->
+  <dialog id="dlg-source" class="ef-dialog wide">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// WORKFLOW SOURCE</div>
+        <h3 class="dlg-title">载入工作流 / 捕获跑图</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-source" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="tabs">
+      <button id="tab-history" class="ef-tab active" type="button">最近跑图历史</button>
+      <button id="tab-files" class="ef-tab" type="button">工作区工作流</button>
+    </div>
+    <div id="source-history" class="source-list"></div>
+    <div id="source-files" class="source-list hidden"></div>
+  </dialog>
+
+  <!-- Compare / Lightbox Dialog -->
+  <dialog id="dlg-compare" class="ef-dialog xwide">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// COMPARE</div>
+        <h3 class="dlg-title">成图检视与 A/B 对比</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-compare" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="compare-selectors">
+      <div class="field-group">
+        <span class="eyebrow">A（基准）</span>
+        <div id="dd-cmp-a" class="ef-dd cmp-dd" data-dd="cmp-a"></div>
+      </div>
+      <div class="field-group">
+        <span class="eyebrow">B（对比）</span>
+        <div id="dd-cmp-b" class="ef-dd cmp-dd" data-dd="cmp-b"></div>
+      </div>
+    </div>
+    <div class="vp-toolbar">
+      <button id="btn-cmp-sync" class="ef-chip is-toggle active" type="button" aria-pressed="true" title="开启后 A/B 两张图同步缩放和平移；关闭后两边独立操作"><svg class="ef-ico ef-ico-on" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,3 5.5,2 8.5,2 9.5,3 9.5,6.5" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.18"/><rect x="6.2" y="8.4" width="1.6" height="2.3" fill="currentColor"/></svg><svg class="ef-ico ef-ico-off" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,2.8 5.5,1.8 8.5,1.8 9.5,2.8 9.5,4.2" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="none"/><line x1="5.2" y1="9.5" x2="8.8" y2="9.5" stroke="currentColor" stroke-width="1.4"/></svg><span id="cmp-sync-label">联动缩放 · 开</span></button>
+      <button id="btn-cmp-zoom-out" class="ef-btn icon-only" type="button" title="缩小">−</button>
+      <span id="cmp-zoom-label" class="vp-zoom-readout mono">100%</span>
+      <button id="btn-cmp-zoom-in" class="ef-btn icon-only" type="button" title="放大">+</button>
+      <button id="btn-cmp-1to1" class="ef-btn" type="button" title="按 1:1 原始像素查看">1:1</button>
+      <button id="btn-cmp-fit" class="ef-btn" type="button" title="适应窗口">适应</button>
+      <span class="vp-hint">Ctrl+滚轮缩放 │ 滚轮上下 │ Shift+滚轮左右 │ 拖拽平移</span>
+    </div>
+    <div class="compare-grid">
+      <div class="cmp-col">
+        <div id="cmp-img-a" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
+        <div id="cmp-meta-a" class="cmp-meta"></div>
+        <button id="cmp-restore-a" class="ef-btn" type="button">恢复 A 配置</button>
+      </div>
+      <div class="cmp-col">
+        <div id="cmp-img-b" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
+        <div id="cmp-meta-b" class="cmp-meta"></div>
+        <button id="cmp-restore-b" class="ef-btn" type="button">恢复 B 配置</button>
+      </div>
+    </div>
+    <div id="cmp-diff-table" class="cmp-diff-table"></div>
+  </dialog>
+
+  <!-- Settings Dialog -->
+  <dialog id="dlg-settings" class="ef-dialog">
+    <div class="dlg-head">
+      <div>
+        <div id="settings-eyebrow" class="eyebrow">// SETTINGS · v0.6.9</div>
+        <h3 class="dlg-title">连接与目录设置</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-settings" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="settings-form">
+      <label class="field-group">
+        <span class="eyebrow">COMFYUI URL</span>
+        <input id="set-url" class="ef-input mono" type="url" placeholder="http://127.0.0.1:8188" />
+      </label>
+      <div class="field-group">
+        <span class="eyebrow">工作区目录</span>
+        <div class="input-with-btn">
+          <input id="set-ws" class="ef-input mono" type="text" placeholder="点击右侧按钮选择目录..." />
+          <button id="btn-pick-ws" class="ef-btn" type="button" title="打开系统资源管理器选择工作区目录">选择目录</button>
+        </div>
+      </div>
+      <div class="field-group">
+        <span class="eyebrow">输出图片目录</span>
+        <div class="input-with-btn">
+          <input id="set-out" class="ef-input mono" type="text" placeholder="点击右侧按钮选择目录..." />
+          <button id="btn-pick-out" class="ef-btn" type="button" title="打开系统资源管理器选择输出目录">选择目录</button>
+        </div>
+      </div>
+      <div class="web-settings-box">
+        <div class="section-head tight">
+          <div>
+            <div class="eyebrow">// WEB SERVER</div>
+            <div id="set-web-status" class="fields">状态检查中…</div>
+          </div>
+          <button id="btn-set-web-auto" class="ef-chip is-toggle active" type="button" aria-pressed="true" title="反重力启动插件时自动开启本地 Web 服务"><span class="ef-state-dot" aria-hidden="true"></span><span id="set-web-auto-label">随插件自动启动 · 开</span></button>
+        </div>
+        <div class="web-settings-row">
+          <label class="field-group web-port-field">
+            <span class="eyebrow">端口</span>
+            <input id="set-web-port" class="ef-input mono" type="number" min="1024" max="65535" step="1" value="8788" />
+          </label>
+          <div class="web-settings-btns">
+            <button id="btn-web-toggle" class="ef-btn" type="button">启动服务</button>
+            <button id="btn-web-copy" class="ef-btn" type="button">复制地址</button>
+            <button id="btn-web-launch" class="ef-btn go" type="button">打开浏览器</button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-actions">
+        <button id="btn-save-settings" class="ef-btn go" type="button">保存并测试连接</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Web Directory Browser Dialog (remote fallback when native Explorer cannot be shown to client) -->
+  <dialog id="dlg-dir-browser" class="ef-dialog wide">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// DIRECTORY BROWSER</div>
+        <h3 id="dir-dlg-title" class="dlg-title">选择目录</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-dir-browser" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="dir-path-bar">
+      <button id="btn-dir-up" class="ef-btn" type="button">上级目录</button>
+      <div id="dir-current-path" class="dir-current-path mono">磁盘列表</div>
+    </div>
+    <div id="dir-list" class="dir-list"></div>
+    <div class="settings-actions">
+      <button class="ef-btn" data-close="dlg-dir-browser" type="button">取消</button>
+      <button id="btn-dir-confirm" class="ef-btn go" type="button">选择此目录</button>
+    </div>
+  </dialog>
+
+  <!-- Inline Name Dialog (Save As / New Preset) -->
+  <dialog id="dlg-name" class="ef-dialog narrow">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// PRESET NAME</div>
+        <h3 id="name-dlg-title" class="dlg-title">另存为预设</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-name" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="settings-form">
+      <input id="name-dlg-input" class="ef-input" type="text" placeholder="输入预设名称..." />
+      <div class="settings-actions">
+        <button class="ef-btn" data-close="dlg-name" type="button">取消</button>
+        <button id="name-dlg-ok" class="ef-btn go" type="button">确认</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Collect Run / Add Local Image as Composition Exemplar -->
+  <dialog id="dlg-exemplar" class="ef-dialog">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// COLLECT EXEMPLAR</div>
+        <h3 id="ex-dlg-title" class="dlg-title">收入构图模范库</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-exemplar" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="settings-form">
+      <div class="field-group">
+        <span class="eyebrow">构图法</span>
+        <div id="dd-ex-comp" class="ef-dd cmp-dd" data-dd="ex-comp"></div>
+      </div>
+      <div class="field-group">
+        <span class="eyebrow">具体模范玩法</span>
+        <div id="dd-ex-play" class="ef-dd cmp-dd" data-dd="ex-play"></div>
+      </div>
+      <label class="field-group">
+        <span class="eyebrow">样图标题</span>
+        <input id="ex-input-title" class="ef-input" type="text" placeholder="例如：雨夜天台三分构图" />
+      </label>
+      <div id="ex-path-wrap" class="field-group">
+        <span class="eyebrow">样图文件（支持点击选择 / 拖拽 / Ctrl+V 粘贴）</span>
+        <input id="ex-file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <div id="ex-dropzone" class="ex-dropzone" tabindex="0" role="button" aria-label="上传本地模范图片">
+          <div id="ex-preview" class="ex-preview hidden"></div>
+          <div id="ex-drop-empty" class="ex-drop-empty">
+            <span class="ex-drop-main">点击选择本地图片，或直接拖拽 / Ctrl+V 粘贴到此处</span>
+            <span class="ex-drop-sub">支持 PNG / JPG / WEBP · 自动保存到输出目录 exemplars 文件夹</span>
+          </div>
+          <div class="ex-drop-actions">
+            <button id="btn-ex-pick" class="ef-btn go" type="button">选择图片</button>
+            <button id="btn-ex-clear" class="ef-btn hidden" type="button">清除</button>
+          </div>
+        </div>
+        <input id="ex-input-path" class="ef-input mono" type="text" placeholder="或直接粘贴工作区路径（可选，如 /path/to/workspace/...）" />
+      </div>
+      <label class="field-group">
+        <span class="eyebrow">备注（可选）</span>
+        <input id="ex-input-note" class="ef-input" type="text" placeholder="记录为什么这张构图好..." />
+      </label>
+      <div class="settings-actions">
+        <button class="ef-btn" data-close="dlg-exemplar" type="button">取消</button>
+        <button id="btn-ex-save" class="ef-btn go" type="button">保存进模范列表</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Create / Edit Custom Composition Playbook -->
+  <dialog id="dlg-playbook" class="ef-dialog wide">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// PLAYBOOK EDITOR</div>
+        <h3 id="pb-dlg-title" class="dlg-title">新建构图玩法</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-playbook" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="settings-form">
+      <div class="field-group">
+        <span class="eyebrow">所属构图法</span>
+        <div id="dd-pb-comp" class="ef-dd cmp-dd" data-dd="pb-comp"></div>
+      </div>
+      <div class="pb-form-grid">
+        <label class="field-group">
+          <span class="eyebrow">玩法名称 *</span>
+          <input id="pb-input-title" class="ef-input" type="text" placeholder="例如：五层天台回眸螺旋" />
+        </label>
+        <label class="field-group">
+          <span class="eyebrow">景别</span>
+          <input id="pb-input-shot" class="ef-input" type="text" placeholder="例如：中景 / 膝上七分身" />
+        </label>
+      </div>
+      <div class="field-group">
+        <span class="eyebrow">推荐画幅（可多选）</span>
+        <div id="pb-ratio-picks" class="filter-chip-row"></div>
+      </div>
+      <div class="field-group">
+        <span class="eyebrow">用途标签（可多选）</span>
+        <div id="pb-tag-picks" class="filter-chip-row"></div>
+      </div>
+      <label class="field-group">
+        <span class="eyebrow">机位建议</span>
+        <input id="pb-input-camera" class="ef-input" type="text" placeholder="例如：微俯拍斜侧机位，带 4° 轻微倾斜" />
+      </label>
+      <label class="field-group">
+        <span class="eyebrow">重心落点 / 分层元素</span>
+        <textarea id="pb-input-placement" class="ef-textarea" rows="3" placeholder="可写主体重心或分层元素映射（支持换行）..."></textarea>
+      </label>
+      <label class="field-group">
+        <span class="eyebrow">避坑提醒</span>
+        <input id="pb-input-pitfall" class="ef-input" type="text" placeholder="例如：避免闭环围巾或过度居中..." />
+      </label>
+      <label class="field-group">
+        <span class="eyebrow">构图指令 *</span>
+        <textarea id="pb-input-guide" class="ef-textarea" rows="3" placeholder="直接用于发给 AI 跑图的构图指令..."></textarea>
+      </label>
+      <div class="settings-actions">
+        <button class="ef-btn" data-close="dlg-playbook" type="button">取消</button>
+        <button id="btn-pb-save" class="ef-btn go" type="button">保存玩法</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Atlas / Exemplar / Node Output Image Preview Lightbox -->
+  <dialog id="dlg-preview" class="ef-dialog xwide">
+    <div class="dlg-head">
+      <div>
+        <div id="prev-eyebrow" class="eyebrow">// PREVIEW</div>
+        <h3 id="prev-title" class="dlg-title">构图预览</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-preview" type="button" aria-label="关闭">×</button>
+    </div>
+    <div id="prev-img-box" class="prev-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
+    <div id="prev-meta" class="fields"></div>
+    <div class="settings-actions vp-actions-bar">
+      <button id="btn-prev-zoom-out" class="ef-btn icon-only" type="button" title="缩小">−</button>
+      <span id="prev-zoom-label" class="vp-zoom-readout mono">100%</span>
+      <button id="btn-prev-zoom-in" class="ef-btn icon-only" type="button" title="放大">+</button>
+      <button id="btn-prev-zoom" class="ef-btn" type="button">1:1 原图</button>
+      <button id="btn-prev-fit" class="ef-btn" type="button">适应窗口</button>
+      <button id="btn-prev-star" class="ef-chip hidden" type="button">★ 收藏</button>
+      <div class="spacer"></div>
+      <span class="vp-hint">Ctrl+滚轮缩放 │ 滚轮上下 │ Shift+滚轮左右</span>
+      <button id="btn-prev-attach" class="ef-btn go hidden" type="button">附带此图到对话</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
