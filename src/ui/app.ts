@@ -3222,6 +3222,63 @@ function wireEvents() {
   $('btn-source').addEventListener('click', openSourceDialog);
   $('btn-source-inline').addEventListener('click', openSourceDialog);
 
+  $('btn-restart').addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('btn-restart');
+    btn.disabled = true;
+    try {
+      const res = await callTool<{ ok: boolean; restarting: boolean; mode: string; snapshot?: any }>(
+        'app_restart_server',
+        {},
+      );
+      if (res.restarting) {
+        if (IS_WEB_MODE) {
+          showToast('正在重启 STRATA 服务…');
+          const startAt = Date.now();
+          const pollReady = async () => {
+            try {
+              const r = await fetch('/api/health', { cache: 'no-store' });
+              if (r.ok) {
+                window.location.reload();
+                return;
+              }
+            } catch {
+              // Still restarting
+            }
+            if (Date.now() - startAt < 12000) {
+              window.setTimeout(() => void pollReady(), 350);
+            } else {
+              btn.disabled = false;
+              showToast('重启耗时较长，请手动刷新页面');
+            }
+          };
+          window.setTimeout(() => void pollReady(), 400);
+          return;
+        }
+        showToast('已触发重启 STRATA 服务，请稍候关闭并重开面板');
+      } else {
+        if (res.snapshot) applySnapshot(res.snapshot);
+        void loadGallery(false);
+        void pollGlobalLiveStatus();
+        if (IS_WEB_MODE) {
+          showToast('已刷新连接，正在重载界面…');
+          window.setTimeout(() => window.location.reload(), 250);
+          return;
+        }
+        flashDone(btn);
+        showToast('已刷新后端连接与缓存；若更新了后端代码，请在插件页开关一次 STRATA Studio');
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (/unknown tool|http 404/i.test(msg)) {
+        showToast('当前后端版本较旧，尚未加载重启接口，请在插件页开关一次 STRATA Studio');
+      } else {
+        showToast(msg || '重启失败');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $('btn-attach-wf').addEventListener('click', async () => {
     if (!state.activeWorkflow.hasApi) {
       showToast('请先载入工作流');

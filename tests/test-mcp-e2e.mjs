@@ -210,7 +210,7 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
   console.log(`PASS: tools/list (${toolsRes.tools.length} tools, ${appTools.length} app-only)`);
@@ -223,7 +223,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-restart', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(
@@ -560,6 +560,14 @@ try {
     arguments: { imagePath: '../../Windows/win.ini' },
   });
   assert.equal(badCopyImg.isError, true, 'Traversal in app_copy_image must be rejected');
+
+  const restartDryRun = await rpc('tools/call', {
+    name: 'app_restart_server',
+    arguments: { dryRun: true },
+  });
+  assert.ok(!restartDryRun.isError, 'app_restart_server dryRun should succeed');
+  assert.equal(restartDryRun.structuredContent.ok, true);
+  assert.equal(restartDryRun.structuredContent.dryRun, true);
 
   const atlasBadHttp = await fetch(`${webUrl}/api/image/atlas?path=${encodeURIComponent('../../Windows/win.ini')}`);
   assert.equal(atlasBadHttp.status, 404);

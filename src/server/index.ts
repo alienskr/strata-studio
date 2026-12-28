@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2115,6 +2115,94 @@ registerAppTool(
     } catch (err: any) {
       return errResult(err?.message || String(err));
     }
+  },
+);
+
+registerAppTool(
+  'app_restart_server',
+  'Restart the STRATA Studio backend service or refresh live connections when host RPC is unavailable.',
+  {
+    dryRun: z.boolean().optional(),
+  },
+  async ({ dryRun }) => {
+    const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS || '';
+    const lsToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+    const hasLsRpc = Boolean(!webOnly && lsAddr && lsToken);
+    const mode = webOnly ? 'web-only' : (hasLsRpc ? 'mcp-ls' : 'soft-refresh');
+
+    if (dryRun) {
+      return okJson('ok', {
+        ok: true,
+        dryRun: true,
+        mode,
+        canHardRestart: webOnly || hasLsRpc,
+      });
+    }
+
+    if (webOnly) {
+      setTimeout(() => {
+        tracker.close();
+        thumbCache.close();
+        const respawn = () => {
+          const child = spawn(process.execPath, process.argv.slice(1), {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            cwd: process.cwd(),
+            env: process.env,
+          });
+          child.unref();
+          process.exit(0);
+        };
+        const cur = activeWebServer;
+        activeWebServer = null;
+        if (cur?.server) {
+          try {
+            (cur.server as any).closeAllConnections?.();
+          } catch {
+            // Ignore on older Node runtimes
+          }
+          cur.server.close(() => respawn());
+          setTimeout(() => respawn(), 800).unref();
+        } else {
+          respawn();
+        }
+      }, 150);
+      return okJson('ok', { ok: true, restarting: true, mode: 'web-only' });
+    }
+
+    if (hasLsRpc) {
+      setTimeout(() => {
+        fetch(`http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-codeium-csrf-token': lsToken,
+          },
+          body: JSON.stringify({ serverName: 'strata-studio_studio' }),
+        }).catch(() => {});
+      }, 150);
+      return okJson('ok', { ok: true, restarting: true, mode: 'mcp-ls' });
+    }
+
+    // Soft-refresh fallback when MCP subprocess does not inherit host LS CSRF token
+    tracker.close();
+    if (!noComfyWs) {
+      tracker.ensureConnected(store.state.comfyUrl);
+    }
+    const health = await comfy.checkHealth(store.state.comfyUrl);
+    const loras = health.online ? await refreshLorasBestEffort() : cachedLoras;
+    return okJson('ok', {
+      ok: true,
+      restarting: false,
+      mode: 'soft-refresh',
+      snapshot: {
+        ...compactSnapshot(true),
+        health,
+        loras,
+        webStatus: getWebStatus(),
+      },
+    });
   },
 );
 
