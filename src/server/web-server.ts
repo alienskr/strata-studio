@@ -52,11 +52,25 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body);
 }
 
-function sendBytes(res: http.ServerResponse, status: number, mimeType: string, buf: Buffer, cacheControl: string): void {
+function buildDownloadHeader(filename: string): string {
+  const base = path.basename(filename || 'image.png') || 'image.png';
+  const asciiFallback = base.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(base)}`;
+}
+
+function sendBytes(
+  res: http.ServerResponse,
+  status: number,
+  mimeType: string,
+  buf: Buffer,
+  cacheControl: string,
+  extraHeaders?: Record<string, string>,
+): void {
   res.writeHead(status, {
     'Content-Type': mimeType,
     'Content-Length': String(buf.length),
     'Cache-Control': cacheControl,
+    ...extraHeaders,
   });
   res.end(buf);
 }
@@ -270,7 +284,8 @@ export async function startWebServer(opts: WebServerOptions): Promise<StartedWeb
         const cleanFile = (urlObj.searchParams.get('filename') || '').trim();
         const cleanSub = (urlObj.searchParams.get('subfolder') || '').trim();
         const cleanType = (urlObj.searchParams.get('type') || 'output').trim();
-        const thumbW = ThumbCache.clampWidth(urlObj.searchParams.get('w'));
+        const isDownload = urlObj.searchParams.get('download') === '1';
+        const thumbW = isDownload ? null : ThumbCache.clampWidth(urlObj.searchParams.get('w'));
         if (
           !cleanFile ||
           cleanFile.includes('..') ||
@@ -300,13 +315,21 @@ export async function startWebServer(opts: WebServerOptions): Promise<StartedWeb
             return;
           }
         }
-        sendBytes(res, 200, fetched.mimeType, fetched.buffer, 'public, max-age=3600');
+        sendBytes(
+          res,
+          200,
+          fetched.mimeType,
+          fetched.buffer,
+          'public, max-age=3600',
+          isDownload ? { 'Content-Disposition': buildDownloadHeader(cleanFile) } : undefined,
+        );
         return;
       }
 
       if (method === 'GET' && pathname === '/api/image/atlas') {
         const targetPath = (urlObj.searchParams.get('path') || '').trim();
-        const thumbW = ThumbCache.clampWidth(urlObj.searchParams.get('w'));
+        const isDownload = urlObj.searchParams.get('download') === '1';
+        const thumbW = isDownload ? null : ThumbCache.clampWidth(urlObj.searchParams.get('w'));
         if (!targetPath) {
           sendJson(res, 400, { error: 'Missing path' });
           return;
@@ -323,7 +346,14 @@ export async function startWebServer(opts: WebServerOptions): Promise<StartedWeb
             return;
           }
         }
-        sendBytes(res, 200, guessMime(safe), fs.readFileSync(safe), 'public, max-age=86400');
+        sendBytes(
+          res,
+          200,
+          guessMime(safe),
+          fs.readFileSync(safe),
+          'public, max-age=86400',
+          isDownload ? { 'Content-Disposition': buildDownloadHeader(path.basename(safe)) } : undefined,
+        );
         return;
       }
 

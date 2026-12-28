@@ -604,9 +604,6 @@ body.is-resizing .stack-row {
   min-width: 120px;
   height: 30px;
 }
-.gallery-strip {
-  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
-}
 .gallery-pager {
   display: flex;
   align-items: center;
@@ -1419,11 +1416,57 @@ body.is-resizing .stack-row {
 .hint { margin: 5px 0 0; font-size: 11px; color: var(--ef-ink-2); }
 
 /* Runs comparison strip */
-.runs-head-actions { display: flex; align-items: center; gap: 8px; }
+.runs-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.density-group {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--ef-rule);
+  background: var(--ef-panel);
+  flex-shrink: 0;
+}
+.density-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--ef-rule);
+  background: transparent;
+  color: var(--ef-ink-2);
+  font-family: var(--ef-font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms var(--ef-ease), color 120ms var(--ef-ease);
+}
+.density-btn:last-child { border-right: 0; }
+.density-btn:hover:not(.active) {
+  background: var(--ef-chip);
+  color: var(--ef-ink);
+}
+.density-btn.active {
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+}
 .runs-strip {
+  --grid-cols: 4;
+  --grid-min-w: 118px;
+  --grid-gap: 10px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(
+      max(var(--grid-min-w), calc((100% - (var(--grid-cols) - 1) * var(--grid-gap) - 1px) / var(--grid-cols))),
+      1fr
+    )
+  );
+  gap: var(--grid-gap);
 }
 .runs-empty {
   grid-column: 1 / -1;
@@ -2865,6 +2908,11 @@ body.is-resizing .stack-row {
   .att-clear-btn { min-height: 26px; }
   .att-chip { height: 28px; }
   .att-chip-rm { width: 28px; }
+  .density-btn {
+    width: 30px;
+    height: 28px;
+    font-size: 12px;
+  }
   .dir-item {
     min-height: 40px;
     font-size: 14px;
@@ -2873,8 +2921,8 @@ body.is-resizing .stack-row {
 
 @media (max-width: 540px) {
   .runs-strip {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 8px;
+    --grid-min-w: 145px;
+    --grid-gap: 8px;
   }
   .status-pill {
     max-width: 96px;

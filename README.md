@@ -10,7 +10,7 @@ Antigravity plugin (`MCP Server` + `MCP App`) and standalone Web studio for Comf
 - **Same-seed rerun & single-LoRA weight sweep**: Lock a seed and rerun with adjusted weights, or sweep one LoRA across a weight list (e.g. `0.3, 0.5, 0.7, 0.9`).
 - **Skip second-pass fast compare**: Automatically detects two-pass workflows and lets you skip upscale/refinement passes for fast first-pass comparisons, with 1-click full second-pass rerun.
 - **Side-by-side A/B compare**: Inspect full-resolution runs with synced or independent zoom/pan (`Ctrl+Wheel`, `Wheel`, `Shift+Wheel`, drag), highlighted LoRA weight diffs, and one-click config restore.
-- **Date-filtered Run Gallery (`// GALLERY`)**: Combines local output images and ComfyUI history with fast header-only PNG metadata parsing (NaN/Infinity-safe), date chips, search, pagination, and 1-click direct workflow capture (`app_load_workflow({ imagePath })`).
+- **Date-filtered Run Gallery (`// GALLERY`)**: Combines local output images and ComfyUI history with fast header-only PNG metadata parsing (NaN/Infinity-safe), date chips, search, pagination, per-section 3/4/5/6-column density controls (max 6 columns with proportional card scaling on wide panes), 1-click direct workflow capture (`app_load_workflow({ imagePath })`), native **Save As** (Windows Explorer `IFileSaveDialog` / macOS dialog), **Copy Image**, and **Copy Image Metadata**.
 - **Smooth resizable split panes & server WebP thumbnails**: Horizontal and vertical draggable splitters with `rAF` coalescing, drag-time background pause, and optional server-side disk-cached WebP thumbnails (`maxWidth` / `?w=`) while keeping full-resolution originals for A/B compare and lightbox preview.
 
 ### 02 流程 — Live Workflow Progress & Node Outputs

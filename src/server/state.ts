@@ -190,6 +190,8 @@ export interface StudioState {
   splitLora?: number | null;
   splitComp?: number | null;
   splitRuns?: number | null;
+  runsCols?: number | null;
+  galleryCols?: number | null;
 }
 
 export function resolveDataDir(cliDataDir?: string): string {

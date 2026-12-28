@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ComfyClient } from './comfy.js';
 import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
 import { extractPngPromptGraph, listGallery } from './gallery.js';
+import { copyImageToClipboardNative, saveImageAsNative } from './image-actions.js';
 import { ThumbCache } from './thumbs.js';
 import { startWebServer, type AppToolEntry, type StartedWebServer } from './web-server.js';
 import { ensureDir, resolveDataDir, StateStore, type CustomCompositionPlaybook, type LoraRow, type RunRecord } from './state.js';
@@ -147,6 +148,8 @@ function compactSnapshot(includeWorkflows = true) {
     splitLora: store.state.splitLora ?? null,
     splitComp: store.state.splitComp ?? null,
     splitRuns: store.state.splitRuns ?? null,
+    runsCols: store.state.runsCols ?? null,
+    galleryCols: store.state.galleryCols ?? null,
     activeWorkflow: {
       source: wf.source,
       title: wf.title,
@@ -703,6 +706,8 @@ registerAppTool(
     splitLora: z.number().min(0.18).max(0.78).nullable().optional(),
     splitComp: z.number().min(0.18).max(0.78).nullable().optional(),
     splitRuns: z.number().min(0.18).max(0.82).nullable().optional(),
+    runsCols: z.number().int().min(3).max(6).nullable().optional(),
+    galleryCols: z.number().int().min(3).max(6).nullable().optional(),
   },
   async (args) => {
     const prevPort = store.state.webPort ?? 8788;
@@ -721,6 +726,8 @@ registerAppTool(
     if (args.splitLora !== undefined) store.state.splitLora = args.splitLora;
     if (args.splitComp !== undefined) store.state.splitComp = args.splitComp;
     if (args.splitRuns !== undefined) store.state.splitRuns = args.splitRuns;
+    if (args.runsCols !== undefined) store.state.runsCols = args.runsCols;
+    if (args.galleryCols !== undefined) store.state.galleryCols = args.galleryCols;
     store.save();
     if (isLayoutOnly) {
       return okJson('ok', {
@@ -728,6 +735,8 @@ registerAppTool(
         splitLora: store.state.splitLora ?? null,
         splitComp: store.state.splitComp ?? null,
         splitRuns: store.state.splitRuns ?? null,
+        runsCols: store.state.runsCols ?? null,
+        galleryCols: store.state.galleryCols ?? null,
         theme: store.state.theme || null,
       });
     }
@@ -1223,6 +1232,98 @@ registerAppTool(
       return errResult('图片不存在、超出允许目录或超过大小限制');
     }
     return okJson('ok', { dataUri });
+  },
+);
+
+const ImageSourceArgsSchema = {
+  imagePath: z.string().optional(),
+  comfyImage: z
+    .object({
+      filename: z.string().min(1),
+      subfolder: z.string().default(''),
+      type: z.enum(['output', 'temp', 'input']).default('output'),
+    })
+    .optional(),
+};
+
+async function resolveImageSource(args: {
+  imagePath?: string;
+  comfyImage?: { filename: string; subfolder: string; type: 'output' | 'temp' | 'input' };
+}): Promise<{ sourcePath?: string; sourceBuffer?: Buffer; defaultFileName: string }> {
+  if (args.imagePath) {
+    const safe = resolveSafeImagePath(store.state.workspaceDir, store.state.outputDir, args.imagePath);
+    if (!safe || !fs.existsSync(safe)) {
+      throw new Error('图片不存在或不在允许的工作区 / 输出目录内');
+    }
+    return { sourcePath: safe, defaultFileName: path.basename(safe) };
+  }
+  if (args.comfyImage) {
+    const cleanFile = args.comfyImage.filename.trim();
+    const cleanSub = args.comfyImage.subfolder.trim();
+    if (
+      !cleanFile ||
+      cleanFile.includes('..') ||
+      cleanFile.includes('\\') ||
+      cleanFile.includes('/') ||
+      cleanSub.includes('..') ||
+      cleanSub.includes('\\') ||
+      cleanSub.startsWith('/')
+    ) {
+      throw new Error('无效的图片文件名');
+    }
+    const fetched = await comfy.fetchImageBuffer(store.state.comfyUrl, {
+      filename: cleanFile,
+      subfolder: cleanSub,
+      type: args.comfyImage.type,
+    });
+    if (!fetched) {
+      throw new Error('无法从 ComfyUI 读取该图片');
+    }
+    return { sourceBuffer: fetched.buffer, defaultFileName: cleanFile };
+  }
+  throw new Error('请提供 imagePath 或 comfyImage');
+}
+
+registerAppTool(
+  'app_save_image_as',
+  'Open a native Save As dialog to save a full-resolution gallery image locally.',
+  {
+    ...ImageSourceArgsSchema,
+    defaultFileName: z.string().optional(),
+  },
+  async (args) => {
+    try {
+      const src = await resolveImageSource(args);
+      const res = await saveImageAsNative({
+        title: '另存为图片',
+        initialDir: store.state.outputDir,
+        defaultFileName: args.defaultFileName?.trim() || src.defaultFileName,
+        sourcePath: src.sourcePath,
+        sourceBuffer: src.sourceBuffer,
+      });
+      return okJson('ok', res);
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_copy_image',
+  'Copy a full-resolution gallery image to the system clipboard.',
+  ImageSourceArgsSchema,
+  async (args) => {
+    try {
+      const src = await resolveImageSource(args);
+      const res = await copyImageToClipboardNative({
+        sourcePath: src.sourcePath,
+        sourceBuffer: src.sourceBuffer,
+        filename: src.defaultFileName,
+      });
+      return okJson('ok', res);
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
   },
 );
 

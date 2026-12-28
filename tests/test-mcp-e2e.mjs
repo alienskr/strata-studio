@@ -210,7 +210,7 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
   console.log(`PASS: tools/list (${toolsRes.tools.length} tools, ${appTools.length} app-only)`);
@@ -223,9 +223,13 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
+  assert.ok(
+    item.text.includes('复制图片元数据') || item.text.includes('\\u590D\\u5236\\u56FE\\u7247\\u5143\\u6570\\u636E'),
+    'App HTML should contain 复制图片元数据 label (raw or esbuild-escaped)',
+  );
   assert.ok(!item.text.includes('getCardThumbUri'), 'Client-side canvas getCardThumbUri should be removed');
   assert.ok(item.text.includes('is-dragging') && item.text.includes('pointer-events: none'), 'Drag pause styles should be present');
   console.log(`PASS: resources/read (${(item.text.length / 1024).toFixed(1)} KiB)`);
@@ -540,6 +544,23 @@ try {
   const atlasThumbBuf = await atlasThumbHttp.arrayBuffer();
   assert.ok(atlasThumbBuf.byteLength > 0 && atlasThumbBuf.byteLength < atlasBuf.byteLength);
 
+  const atlasDownloadHttp = await fetch(`${webUrl}/api/image/atlas?path=${encodeURIComponent('01-composition-logic/001-三分法构图.png')}&download=1`);
+  assert.equal(atlasDownloadHttp.status, 200);
+  assert.ok((atlasDownloadHttp.headers.get('content-disposition') || '').includes('attachment'), 'download=1 must set Content-Disposition: attachment');
+  assert.equal(atlasDownloadHttp.headers.get('content-type'), 'image/png');
+
+  const badSaveAs = await rpc('tools/call', {
+    name: 'app_save_image_as',
+    arguments: { imagePath: '../../Windows/win.ini' },
+  });
+  assert.equal(badSaveAs.isError, true, 'Traversal in app_save_image_as must be rejected');
+
+  const badCopyImg = await rpc('tools/call', {
+    name: 'app_copy_image',
+    arguments: { imagePath: '../../Windows/win.ini' },
+  });
+  assert.equal(badCopyImg.isError, true, 'Traversal in app_copy_image must be rejected');
+
   const atlasBadHttp = await fetch(`${webUrl}/api/image/atlas?path=${encodeURIComponent('../../Windows/win.ini')}`);
   assert.equal(atlasBadHttp.status, 404);
   console.log(`PASS: embedded Web server (${webUrl}: health, html, manifest, RPC, images, traversal guard)`);
@@ -556,22 +577,26 @@ try {
   assert.equal(healthAfter.status, 200);
   console.log(`PASS: app_web_control lifecycle (stop -> start ${restartedUrl})`);
 
-  // 14c. splitLora / splitComp / splitRuns persistence
+  // 14c. splitLora / splitComp / splitRuns / runsCols / galleryCols persistence
   const splitSave = await rpc('tools/call', {
     name: 'app_save_settings',
-    arguments: { splitLora: 0.36, splitComp: 0.42, splitRuns: 0.52 },
+    arguments: { splitLora: 0.36, splitComp: 0.42, splitRuns: 0.52, runsCols: 6, galleryCols: 5 },
   });
   assert.ok(!splitSave.isError);
   assert.equal(splitSave.structuredContent.saved, true);
   assert.equal(splitSave.structuredContent.splitLora, 0.36);
   assert.equal(splitSave.structuredContent.splitComp, 0.42);
   assert.equal(splitSave.structuredContent.splitRuns, 0.52);
+  assert.equal(splitSave.structuredContent.runsCols, 6);
+  assert.equal(splitSave.structuredContent.galleryCols, 5);
   const bootSplit = await rpc('tools/call', { name: 'app_bootstrap', arguments: {} });
   assert.equal(bootSplit.structuredContent.splitLora, 0.36);
   assert.equal(bootSplit.structuredContent.splitComp, 0.42);
   assert.equal(bootSplit.structuredContent.splitRuns, 0.52);
-  await rpc('tools/call', { name: 'app_save_settings', arguments: { splitLora: null, splitComp: null, splitRuns: null } });
-  console.log('PASS: splitLora / splitComp / splitRuns persistence');
+  assert.equal(bootSplit.structuredContent.runsCols, 6);
+  assert.equal(bootSplit.structuredContent.galleryCols, 5);
+  await rpc('tools/call', { name: 'app_save_settings', arguments: { splitLora: null, splitComp: null, splitRuns: null, runsCols: null, galleryCols: null } });
+  console.log('PASS: splitLora / splitComp / splitRuns / runsCols / galleryCols persistence');
 
   // 14d. app_list_gallery + date filter + direct PNG imagePath capture + traversal guard
   const galAll = await rpc('tools/call', { name: 'app_list_gallery', arguments: {} });
