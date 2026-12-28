@@ -620,6 +620,13 @@ let previewAtlasRelPath: string | null = null;
 let previewAttachKey = '';
 let previewAttachText = '';
 let previewAttachLabel = '';
+interface ImageActionSource {
+  imagePath?: string;
+  comfyImageRef?: ComfyImageRef;
+  directDataUri?: string;
+  filename: string;
+}
+let previewSource: ImageActionSource | null = null;
 
 let ddPreset!: EfDropdown;
 let ddSweep!: EfDropdown;
@@ -915,14 +922,12 @@ function renderPreviewAttachButton() {
   const attached = Boolean(previewAttachKey && attachedPreviews.has(previewAttachKey) && canAttachToChat);
   prevBtn.classList.remove('hidden');
   prevBtn.classList.toggle('is-attached', attached);
-  prevBtn.textContent = IS_WEB_MODE
-    ? '复制信息'
-    : (attached ? '已附带此图' : '附带此图到对话');
-  prevBtn.title = IS_WEB_MODE
-    ? '复制当前预览图信息到剪贴板'
-    : (canAttachToChat
-      ? (attached ? '点击从聊天框移除此预览图信息' : '将此预览图信息附带到聊天输入框')
-      : '当前为全局视图，点击复制预览图信息（从对话右侧面板打开可直接附带）');
+  prevBtn.textContent = (!IS_WEB_MODE && canAttachToChat)
+    ? (attached ? '已附带此图' : '附带此图到对话')
+    : '复制图片元数据';
+  prevBtn.title = (!IS_WEB_MODE && canAttachToChat)
+    ? (attached ? '点击从聊天框移除此预览图信息' : '将此预览图信息附带到聊天输入框')
+    : '复制当前预览图的元数据信息到剪贴板';
 }
 
 function buildWorkspaceWorkflowAttachItem(w: {
@@ -2777,6 +2782,161 @@ function wireSplitter(opts: {
   });
 }
 
+function triggerBrowserDownload(url: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'image.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function sourceDownloadUrl(src: ImageActionSource): string | null {
+  if (src.imagePath) return `${atlasImageUrl(src.imagePath)}&download=1`;
+  if (src.comfyImageRef) return `${comfyImageUrl(src.comfyImageRef)}&download=1`;
+  if (src.directDataUri) return src.directDataUri;
+  return null;
+}
+
+async function convertBlobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('图片解码失败'));
+      el.src = objUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 1;
+    canvas.height = img.naturalHeight || 1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建画布');
+    ctx.drawImage(img, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((out) => {
+        if (out) resolve(out);
+        else reject(new Error('PNG 转换失败'));
+      }, 'image/png');
+    });
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+async function copyImageSourceViaBrowser(src: ImageActionSource): Promise<void> {
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+    throw new Error('当前环境不支持浏览器图片剪贴板写入');
+  }
+  let blob: Blob;
+  if (src.directDataUri) {
+    const resp = await fetch(src.directDataUri);
+    blob = await resp.blob();
+  } else if (IS_WEB_MODE) {
+    const url = src.imagePath
+      ? atlasImageUrl(src.imagePath)
+      : (src.comfyImageRef ? comfyImageUrl(src.comfyImageRef) : '');
+    if (!url) throw new Error('无可用图片来源');
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`读取图片失败 (HTTP ${resp.status})`);
+    blob = await resp.blob();
+  } else {
+    let dataUri = '';
+    if (src.imagePath) {
+      const res = await callTool<{ dataUri: string }>('app_get_atlas_image', { path: src.imagePath });
+      dataUri = res.dataUri || '';
+    } else if (src.comfyImageRef) {
+      const res = await callTool<{ dataUri: string }>('app_get_comfy_image', {
+        filename: src.comfyImageRef.filename,
+        subfolder: src.comfyImageRef.subfolder || '',
+        type: (src.comfyImageRef.type as 'output' | 'temp' | 'input') || 'output',
+      });
+      dataUri = res.dataUri || '';
+    }
+    if (!dataUri) throw new Error('无可用图片来源');
+    const resp = await fetch(dataUri);
+    blob = await resp.blob();
+  }
+  const pngBlob = await convertBlobToPng(blob);
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+}
+
+async function handleSaveImageAsAction(src: ImageActionSource | null, btn: HTMLButtonElement): Promise<void> {
+  if (!src || (!src.imagePath && !src.comfyImageRef && !src.directDataUri)) {
+    showToast('当前无可用图片来源');
+    return;
+  }
+  const origText = btn.textContent || '另存为';
+  const hasServerSource = Boolean(src.imagePath || src.comfyImageRef);
+  if (!hasServerSource || (IS_WEB_MODE && !IS_LOCAL_HOST)) {
+    const dlUrl = sourceDownloadUrl(src);
+    if (!dlUrl) {
+      showToast('无可用下载链接');
+      return;
+    }
+    triggerBrowserDownload(dlUrl, src.filename);
+    flashDone(btn);
+    showToast(`已开始下载原图：${src.filename}`);
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  try {
+    const res = await callTool<{ saved: boolean; cancelled: boolean; path: string | null }>('app_save_image_as', {
+      imagePath: src.imagePath || undefined,
+      comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
+      defaultFileName: src.filename,
+    });
+    if (res.saved) {
+      flashDone(btn);
+      showToast(`已另存为：${res.path || src.filename}`);
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (/unknown tool|http 404/i.test(msg)) {
+      showToast('后端尚未加载「另存为」服务，请在 Plugins 重启 strata-studio 后重试');
+    } else {
+      showToast(msg || '另存为失败');
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+async function handleCopyImageAction(src: ImageActionSource | null, btn: HTMLButtonElement): Promise<void> {
+  if (!src || (!src.imagePath && !src.comfyImageRef && !src.directDataUri)) {
+    showToast('当前无可用图片来源');
+    return;
+  }
+  const origText = btn.textContent || '复制图片';
+  btn.disabled = true;
+  btn.textContent = '复制中…';
+  try {
+    const hasServerSource = Boolean(src.imagePath || src.comfyImageRef);
+    if (!hasServerSource || (IS_WEB_MODE && !IS_LOCAL_HOST)) {
+      await copyImageSourceViaBrowser(src);
+    } else {
+      try {
+        await callTool('app_copy_image', {
+          imagePath: src.imagePath || undefined,
+          comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
+        });
+      } catch {
+        await copyImageSourceViaBrowser(src);
+      }
+    }
+    flashDone(btn);
+    showToast('已复制图片到剪贴板');
+  } catch (err: any) {
+    showToast(err?.message || '复制图片失败');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
 // === Event Wiring ===
 function wireEvents() {
   wireSplitter({
@@ -2941,82 +3101,6 @@ function wireEvents() {
       void loadGallery(false);
     }
   });
-  function triggerBrowserDownload(url: string, filename: string) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename || 'image.png';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
-  function galleryDownloadUrl(item: GalleryItem): string | null {
-    if (item.localPath) return `${atlasImageUrl(item.localPath)}&download=1`;
-    if (item.comfyImage) return `${comfyImageUrl(item.comfyImage)}&download=1`;
-    return null;
-  }
-
-  async function convertBlobToPng(blob: Blob): Promise<Blob> {
-    if (blob.type === 'image/png') return blob;
-    const objUrl = URL.createObjectURL(blob);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('图片解码失败'));
-        el.src = objUrl;
-      });
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || 1;
-      canvas.height = img.naturalHeight || 1;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('无法创建画布');
-      ctx.drawImage(img, 0, 0);
-      return await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob((out) => {
-          if (out) resolve(out);
-          else reject(new Error('PNG 转换失败'));
-        }, 'image/png');
-      });
-    } finally {
-      URL.revokeObjectURL(objUrl);
-    }
-  }
-
-  async function copyGalleryImageViaBrowser(item: GalleryItem): Promise<void> {
-    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-      throw new Error('当前环境不支持浏览器图片剪贴板写入');
-    }
-    let blob: Blob;
-    if (IS_WEB_MODE) {
-      const url = item.localPath
-        ? atlasImageUrl(item.localPath)
-        : (item.comfyImage ? comfyImageUrl(item.comfyImage) : '');
-      if (!url) throw new Error('无可用图片来源');
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`读取图片失败 (HTTP ${resp.status})`);
-      blob = await resp.blob();
-    } else {
-      let dataUri = '';
-      if (item.localPath) {
-        const res = await callTool<{ dataUri: string }>('app_get_atlas_image', { path: item.localPath });
-        dataUri = res.dataUri || '';
-      } else if (item.comfyImage) {
-        const res = await callTool<{ dataUri: string }>('app_get_comfy_image', {
-          filename: item.comfyImage.filename,
-          subfolder: item.comfyImage.subfolder || '',
-          type: (item.comfyImage.type as 'output' | 'temp' | 'input') || 'output',
-        });
-        dataUri = res.dataUri || '';
-      }
-      if (!dataUri) throw new Error('无可用图片来源');
-      const resp = await fetch(dataUri);
-      blob = await resp.blob();
-    }
-    const pngBlob = await convertBlobToPng(blob);
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-  }
-
   $('gallery-strip').addEventListener('click', async (e) => {
     const el = (e.target as HTMLElement).closest('[data-gact]') as HTMLElement | null;
     if (!el) return;
@@ -3043,72 +3127,26 @@ function wireEvents() {
     }
 
     if (act === 'saveas') {
-      const btn = el as HTMLButtonElement;
-      const origText = btn.textContent || '另存为';
-      const srcArgs = {
-        imagePath: item.localPath || undefined,
-        comfyImage: !item.localPath ? (item.comfyImage || undefined) : undefined,
-        defaultFileName: item.filename,
-      };
-      if (IS_WEB_MODE && !IS_LOCAL_HOST) {
-        const dlUrl = galleryDownloadUrl(item);
-        if (!dlUrl) {
-          showToast('无可用下载链接');
-          return;
-        }
-        triggerBrowserDownload(dlUrl, item.filename);
-        flashDone(btn);
-        showToast(`已开始下载原图：${item.filename}`);
-        return;
-      }
-      btn.disabled = true;
-      btn.textContent = '保存中…';
-      try {
-        const res = await callTool<{ saved: boolean; cancelled: boolean; path: string | null }>('app_save_image_as', srcArgs);
-        if (res.saved) {
-          flashDone(btn);
-          showToast(`已另存为：${res.path || item.filename}`);
-        }
-      } catch (err: any) {
-        const msg = String(err?.message || '');
-        if (/unknown tool|http 404/i.test(msg)) {
-          showToast('后端尚未加载「另存为」服务，请在 Plugins 重启 strata-studio 后重试');
-        } else {
-          showToast(msg || '另存为失败');
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = origText;
-      }
+      await handleSaveImageAsAction(
+        {
+          imagePath: item.localPath || undefined,
+          comfyImageRef: !item.localPath ? (item.comfyImage || undefined) : undefined,
+          filename: item.filename,
+        },
+        el as HTMLButtonElement,
+      );
       return;
     }
 
     if (act === 'copyimg') {
-      const btn = el as HTMLButtonElement;
-      const origText = btn.textContent || '复制图片';
-      btn.disabled = true;
-      btn.textContent = '复制中…';
-      try {
-        if (IS_WEB_MODE && !IS_LOCAL_HOST) {
-          await copyGalleryImageViaBrowser(item);
-        } else {
-          try {
-            await callTool('app_copy_image', {
-              imagePath: item.localPath || undefined,
-              comfyImage: !item.localPath ? (item.comfyImage || undefined) : undefined,
-            });
-          } catch {
-            await copyGalleryImageViaBrowser(item);
-          }
-        }
-        flashDone(btn);
-        showToast('已复制图片到剪贴板');
-      } catch (err: any) {
-        showToast(err?.message || '复制图片失败');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = origText;
-      }
+      await handleCopyImageAction(
+        {
+          imagePath: item.localPath || undefined,
+          comfyImageRef: !item.localPath ? (item.comfyImage || undefined) : undefined,
+          filename: item.filename,
+        },
+        el as HTMLButtonElement,
+      );
       return;
     }
 
@@ -3221,6 +3259,59 @@ function wireEvents() {
 
   $('btn-source').addEventListener('click', openSourceDialog);
   $('btn-source-inline').addEventListener('click', openSourceDialog);
+
+  async function refreshFrontendAll(btn: HTMLButtonElement) {
+    if (IS_WEB_MODE) {
+      showToast('正在重载前端页面…');
+      window.location.reload();
+      return;
+    }
+    btn.disabled = true;
+    try {
+      imageCache.clear();
+      coverCache.clear();
+      atlasImageCache.clear();
+      comfyImgCache.clear();
+      cardThumbCache.clear();
+      runThumbPending.clear();
+      galleryThumbPending.clear();
+      state.compLoaded = false;
+      lastFlowNodesSig = '';
+      lastGlobalBarSig = '';
+
+      const snap = await callTool<any>('app_bootstrap');
+      applySnapshot(snap);
+      renderGlobalRunBar();
+      applySplitWidths();
+      applyGridDensity();
+      void loadGallery(false);
+      void pollGlobalLiveStatus();
+      if (state.mode === 'flow') {
+        await loadFlowPipeline(true);
+      } else if (state.mode === 'comp') {
+        await ensureCompositionData();
+        if (state.compSubTab === 'atlas') renderAtlasView();
+        else renderCompCurated(false);
+      }
+
+      const localBuild = String((window as any).__STRATA_BUILD__ || '');
+      const diskBuild = String(snap?.diskBuildId || '');
+      if (localBuild && diskBuild && localBuild !== diskBuild) {
+        showToast('前端数据已刷新；检测到新版界面代码，关掉重开此面板标签即可切换新版 UI');
+      } else {
+        flashDone(btn);
+        showToast('前端界面与缓存已全面刷新');
+      }
+    } catch (err: any) {
+      showToast(err?.message || '刷新前端失败');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('btn-refresh').addEventListener('click', (e) => {
+    void refreshFrontendAll(e.currentTarget as HTMLButtonElement);
+  });
 
   $('btn-restart').addEventListener('click', async () => {
     const btn = $<HTMLButtonElement>('btn-restart');
@@ -4512,6 +4603,12 @@ function wireEvents() {
   $('btn-prev-zoom-out').addEventListener('click', () => vpPreview.zoomBy(0.8));
   $('btn-prev-zoom').addEventListener('click', () => vpPreview.setActualSize(true));
   $('btn-prev-fit').addEventListener('click', () => vpPreview.resetFit(true));
+  $('btn-prev-saveas').addEventListener('click', (e) => {
+    void handleSaveImageAsAction(previewSource, e.currentTarget as HTMLButtonElement);
+  });
+  $('btn-prev-copyimg').addEventListener('click', (e) => {
+    void handleCopyImageAction(previewSource, e.currentTarget as HTMLButtonElement);
+  });
 
   $('btn-prev-star').addEventListener('click', async () => {
     if (!previewAtlasRelPath) return;
@@ -5490,6 +5587,24 @@ async function openPreviewLightbox(opts: {
   $('prev-zoom-label').textContent = '100%';
   vpPreview.setPlaceholder('载入中…');
   previewAtlasRelPath = opts.atlasRelPath;
+  const fallbackName = (() => {
+    if (opts.imagePath) {
+      const clean = norm(opts.imagePath);
+      return clean.includes('/') ? clean.slice(clean.lastIndexOf('/') + 1) : clean;
+    }
+    if (opts.comfyImageRef?.filename) return opts.comfyImageRef.filename;
+    const safeTitle = (opts.title || 'preview').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'preview';
+    return /\.(png|jpe?g|webp)$/i.test(safeTitle) ? safeTitle : `${safeTitle}.png`;
+  })();
+  previewSource = {
+    imagePath: opts.imagePath,
+    comfyImageRef: opts.comfyImageRef,
+    directDataUri: opts.directDataUri,
+    filename: fallbackName,
+  };
+  const hasActionSource = Boolean(opts.imagePath || opts.comfyImageRef || opts.directDataUri);
+  $('btn-prev-saveas').toggleAttribute('disabled', !hasActionSource);
+  $('btn-prev-copyimg').toggleAttribute('disabled', !hasActionSource);
 
   const caps = app.getHostCapabilities() || {};
   $('btn-prev-star').classList.toggle('hidden', !opts.atlasRelPath);

@@ -135,12 +135,23 @@ function compactRun(r: RunRecord) {
   };
 }
 
+function getDiskBuildId(): string | null {
+  try {
+    const html = readAppHtml();
+    const m = html.match(/STRATA_BUILD:([a-f0-9]{8})/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 function compactSnapshot(includeWorkflows = true) {
   const wf = store.state.activeWorkflow;
   const spInfo =
     wf.analysis?.secondPassInfo ||
     (wf.rawApi && wf.analysis ? detectSecondPass(wf.rawApi, wf.analysis.samplerIds) : null);
   return {
+    diskBuildId: getDiskBuildId(),
     comfyUrl: store.state.comfyUrl,
     workspaceDir: store.state.workspaceDir,
     outputDir: store.state.outputDir,

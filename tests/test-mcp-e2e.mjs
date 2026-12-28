@@ -223,7 +223,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-restart', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(
@@ -252,6 +252,7 @@ try {
   assert.ok(!bootRes.isError);
   assert.ok(bootRes.structuredContent.presetLibrary.presets.length >= 1);
   assert.ok(bootRes.structuredContent.workflows.length >= 3);
+  assert.match(bootRes.structuredContent.diskBuildId || '', /^[a-f0-9]{8}$/, 'diskBuildId must be an 8-char hex string');
   console.log(`PASS: app_bootstrap (${bootRes.structuredContent.workflows.length} workspace workflows)`);
 
   // 6. Call app_load_workflow on synthetic Krea2 workflow

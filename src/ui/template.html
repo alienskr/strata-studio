@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>STRATA Studio</title>
+  <!-- STRATA_BUILD:__BUILD_ID__ -->
   <style>/*__INLINE_CSS__*/</style>
 </head>
 <body class="ef">
@@ -38,7 +39,8 @@
 
     <button id="btn-web-open" class="cmd-btn web-launch-btn hidden" type="button" title="启动并在浏览器打开 STRATA Web 端"><span class="web-sq" aria-hidden="true"></span>Web端</button>
     <button id="btn-source" class="cmd-btn" type="button" title="捕获最近跑图或载入工作流">工作流</button>
-    <button id="btn-restart" class="cmd-btn restart-btn" type="button" title="重启后端服务并刷新界面" aria-label="重启服务"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><polyline points="11.5,5.5 11.5,2.5 8.5,2.5" stroke="currentColor" stroke-width="1.6"/><path d="M11.3,3 L9.4,4.9 A4.2,4.2 0 1,0 11.1,8.2" stroke="currentColor" stroke-width="1.6"/></svg><span class="restart-label">重启</span></button>
+    <button id="btn-refresh" class="cmd-btn cmd-icon-text" type="button" title="刷新前端界面与全部缓存数据（Web 端重载页面）" aria-label="刷新前端"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><polyline points="11.5,5.5 11.5,2.5 8.5,2.5" stroke="currentColor" stroke-width="1.6"/><path d="M11.3,3 L9.4,4.9 A4.2,4.2 0 1,0 11.1,8.2" stroke="currentColor" stroke-width="1.6"/></svg><span class="cmd-btn-label">刷新</span></button>
+    <button id="btn-restart" class="cmd-btn cmd-icon-text" type="button" title="重启后端服务 / 重连 ComfyUI" aria-label="重启后端服务"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><line x1="7" y1="1.8" x2="7" y2="6.8" stroke="currentColor" stroke-width="1.6"/><path d="M4.2,3.4 A4.5,4.5 0 1,0 9.8,3.4" stroke="currentColor" stroke-width="1.6"/></svg><span class="cmd-btn-label">重启</span></button>
     <button id="btn-theme" class="cmd-btn icon-only" type="button" title="切换明暗主题" aria-label="切换明暗主题">◐</button>
     <button id="btn-settings" class="cmd-btn icon-only" type="button" title="设置" aria-label="设置">⚙</button>
   </header>
@@ -636,11 +638,13 @@
       <button id="btn-prev-star" class="ef-chip hidden" type="button">★ 收藏</button>
       <div class="spacer"></div>
       <span class="vp-hint">Ctrl+滚轮缩放 │ 滚轮上下 │ Shift+滚轮左右</span>
+      <button id="btn-prev-saveas" class="ef-btn" type="button" title="将当前原图另存到本地">另存为</button>
+      <button id="btn-prev-copyimg" class="ef-btn" type="button" title="复制当前原图到剪贴板">复制图片</button>
       <button id="btn-prev-attach" class="ef-btn go hidden" type="button">附带此图到对话</button>
     </div>
   </dialog>
 
   <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
-  <script>/*__INLINE_JS__*/</script>
+  <script>window.__STRATA_BUILD__="__BUILD_ID__";/*__INLINE_JS__*/</script>
 </body>
 </html>

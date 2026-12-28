@@ -233,7 +233,7 @@ body.ef {
   align-items: center;
   gap: 5px;
 }
-.restart-btn {
+.cmd-icon-text {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2937,8 +2937,10 @@ body.is-resizing .stack-row {
   .cmd-bar {
     gap: 5px;
   }
-  .restart-label { display: none; }
-  .restart-btn { padding: 0 7px; }
+}
+@media (max-width: 640px) {
+  .cmd-btn-label { display: none; }
+  .cmd-icon-text { padding: 0 7px; }
 }
 
 /* Toast (left-to-right wipe-in, right-wipe-out) */

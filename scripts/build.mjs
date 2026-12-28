@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +57,15 @@ const rawCss = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'styles.css'), 'utf-
 const fullCss = rawCss.replace('/*__FONT_FACE__*/', fontFaceCss);
 const template = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'template.html'), 'utf-8');
 const safeJs = inlineJs.replace(/<\/script>/gi, '<\\/script>');
+const buildId = crypto
+  .createHash('sha256')
+  .update(fullCss)
+  .update(template)
+  .update(safeJs)
+  .digest('hex')
+  .slice(0, 8);
 const html = template
+  .replaceAll('__BUILD_ID__', buildId)
   .replace('/*__INLINE_CSS__*/', () => fullCss)
   .replace('/*__INLINE_JS__*/', () => safeJs);
 
