@@ -137,11 +137,46 @@ fs.mkdirSync(atlasCatDir, { recursive: true });
 fs.writeFileSync(path.join(atlasCatDir, '001-三分法构图.png'), makeSyntheticPng({ width: 800, height: 600 }));
 fs.writeFileSync(path.join(atlasCatDir, '003-黄金螺旋构图.png'), makeSyntheticPng({ width: 800, height: 600 }));
 
+// Seed synthetic .tmp pre-vis artifacts + preview PNG
+const previsImgDir = path.join(outDir, '3d_previews');
+fs.mkdirSync(previsImgDir, { recursive: true });
+const previsPngPath = path.join(previsImgDir, 'sample_v1_preview.png');
+fs.writeFileSync(previsPngPath, makeSyntheticPng({ width: 640, height: 360 }));
+
+const tmpPrevisDir = path.join(tmpWs, '.tmp');
+fs.mkdirSync(tmpPrevisDir, { recursive: true });
+fs.writeFileSync(
+  path.join(tmpPrevisDir, 'sample_v1_spec.json'),
+  JSON.stringify({ width: 1280, height: 720, projA: 'rect_2pt', fov: 45, pitch: 2, objects: [{ name: 'hana', type: 'human' }] }),
+);
+fs.writeFileSync(
+  path.join(tmpPrevisDir, 'sample_v1_layout.json'),
+  JSON.stringify({
+    canvas: { width: 1280, height: 720 },
+    composition_summary: 'Synthetic 3D composition summary',
+    camera: { projection: 'rect_2pt', equiv_focal_mm: 43, height_m: 1.2 },
+    topology_warnings: [],
+    rendered_png: previsPngPath,
+    rendered_passes: { standard: previsPngPath },
+  }),
+);
+fs.writeFileSync(
+  path.join(tmpPrevisDir, 'sample_v1_spatial_draft.json'),
+  JSON.stringify({
+    width: 1280,
+    height: 720,
+    summary: { canvas: 'single', palette: ['cobalt', 'ivory'], meta: ['wide shot'], caption: 'Synthetic draft caption' },
+    items: [{ label: 'character', name: 'hana', bbox: [320, 240, 520, 640], caption: 'main subject' }],
+  }),
+);
+fs.writeFileSync(path.join(tmpPrevisDir, 'sample_v1_spatial_prompt.txt'), 'Synthetic final spatial prompt text');
+fs.writeFileSync(path.join(tmpPrevisDir, 'sample_v1_submit.json'), JSON.stringify({ prompt_id: 'previs-e2e-pid-001' }));
+
 const serverPath = path.resolve('dist/server.mjs');
 const child = spawn(
   'node',
   [serverPath, '--data-dir', tmpData, '--workspace-dir', tmpWs, '--web-port', '0', '--no-comfy-ws', '--client-id', 'strata-test-e2e'],
-  { stdio: ['pipe', 'pipe', 'pipe'] },
+  { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, STRATA_DELETE_PERMANENT: '1' } },
 );
 
 let stderr = '';
@@ -210,9 +245,12 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
+  const reportPrevisTool = toolsRes.tools.find((t) => t.name === 'report_previs_stage');
+  assert.ok(reportPrevisTool, 'report_previs_stage must be registered');
+  assert.notDeepEqual(reportPrevisTool._meta?.ui?.visibility, ['app'], 'report_previs_stage must be model-visible');
   console.log(`PASS: tools/list (${toolsRes.tools.length} tools, ${appTools.length} app-only)`);
 
   // 3. Resources list & read
@@ -223,12 +261,20 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-topo-bg', 'btn-toggle-previs', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(
     item.text.includes('复制图片元数据') || item.text.includes('\\u590D\\u5236\\u56FE\\u7247\\u5143\\u6570\\u636E'),
     'App HTML should contain 复制图片元数据 label (raw or esbuild-escaped)',
+  );
+  assert.ok(
+    item.text.includes('按配置跑图') || item.text.includes('\\u6309\\u914D\\u7F6E\\u8DD1\\u56FE'),
+    'App HTML should contain 按配置跑图 label',
+  );
+  assert.ok(
+    item.text.includes('加入队列') || item.text.includes('\\u52A0\\u5165\\u961F\\u5217'),
+    'App HTML should contain 加入队列 label',
   );
   assert.ok(!item.text.includes('getCardThumbUri'), 'Client-side canvas getCardThumbUri should be removed');
   assert.ok(item.text.includes('is-dragging') && item.text.includes('pointer-events: none'), 'Drag pause styles should be present');
@@ -606,6 +652,98 @@ try {
   assert.equal(bootSplit.structuredContent.galleryCols, 5);
   await rpc('tools/call', { name: 'app_save_settings', arguments: { splitLora: null, splitComp: null, splitRuns: null, runsCols: null, galleryCols: null } });
   console.log('PASS: splitLora / splitComp / splitRuns / runsCols / galleryCols persistence');
+
+  // 14c-2. compareCollapsed / galleryCollapsed persistence
+  const collapseSave = await rpc('tools/call', {
+    name: 'app_save_settings',
+    arguments: { compareCollapsed: true, galleryCollapsed: false },
+  });
+  assert.ok(!collapseSave.isError);
+  assert.equal(collapseSave.structuredContent.saved, true);
+  assert.equal(collapseSave.structuredContent.compareCollapsed, true);
+  assert.equal(collapseSave.structuredContent.galleryCollapsed, false);
+  const bootCollapse = await rpc('tools/call', { name: 'app_bootstrap', arguments: {} });
+  assert.equal(bootCollapse.structuredContent.compareCollapsed, true);
+  assert.equal(bootCollapse.structuredContent.galleryCollapsed, false);
+  await rpc('tools/call', { name: 'app_save_settings', arguments: { compareCollapsed: false, galleryCollapsed: false } });
+  console.log('PASS: compareCollapsed / galleryCollapsed persistence');
+
+  // 14c-3. splitFlow + negativePrompt sync + report_previs_stage & app_get_previs_pipeline
+  const splitFlowSave = await rpc('tools/call', {
+    name: 'app_save_settings',
+    arguments: { splitFlow: 0.38 },
+  });
+  assert.equal(splitFlowSave.structuredContent.splitFlow, 0.38);
+  const syncNeg = await rpc('tools/call', {
+    name: 'app_sync_draft',
+    arguments: {
+      presetName: 'NegTest',
+      rows: [],
+      prompt: 'pos hello',
+      negativePrompt: 'neg watermark',
+      seed: 123,
+      lockSeed: true,
+      sweepTargetId: '',
+      sweepWeights: '0.3, 0.5',
+    },
+  });
+  assert.ok(!syncNeg.isError);
+  const bootNeg = await rpc('tools/call', { name: 'app_bootstrap', arguments: {} });
+  assert.equal(bootNeg.structuredContent.splitFlow, 0.38);
+  assert.equal(bootNeg.structuredContent.draft.negativePrompt, 'neg watermark');
+  await rpc('tools/call', { name: 'app_save_settings', arguments: { splitFlow: null } });
+
+  const repRes = await rpc('tools/call', {
+    name: 'report_previs_stage',
+    arguments: {
+      sessionId: 'live_e2e_01',
+      title: 'E2E 实时预演',
+      stage: 'frustum',
+      status: 'running',
+      summary: 'Rendering 3D frustum pass',
+      canvasWidth: 1280,
+      canvasHeight: 720,
+      images: [{ label: '标准预演', pass: 'standard', path: previsPngPath }],
+      promptText: 'live prompt preview',
+    },
+  });
+  assert.ok(!repRes.isError);
+  assert.equal(repRes.structuredContent.ok, true);
+
+  const pvRes = await rpc('tools/call', {
+    name: 'app_get_previs_pipeline',
+    arguments: { includeLatest: true },
+  });
+  assert.ok(!pvRes.isError);
+  assert.equal(pvRes.structuredContent.hasLivePrevis, true);
+  assert.ok(pvRes.structuredContent.totalSessions >= 2, 'Expected both live and workspace previs sessions');
+  const wsSessionRes = await rpc('tools/call', {
+    name: 'app_get_previs_pipeline',
+    arguments: { sessionId: 'ws:sample_v1' },
+  });
+  assert.equal(wsSessionRes.structuredContent.activeSession?.id, 'ws:sample_v1');
+  assert.ok(wsSessionRes.structuredContent.activeSession?.stages.length >= 4);
+  assert.equal(wsSessionRes.structuredContent.activeSession?.finalPrompt, 'Synthetic final spatial prompt text');
+  console.log(`PASS: splitFlow + negativePrompt + previs pipeline (total=${pvRes.structuredContent.totalSessions})`);
+
+  // 14c-4. app_delete_gallery_item safety & real outputDir deletion
+  const badDelOutside = await rpc('tools/call', {
+    name: 'app_delete_gallery_item',
+    arguments: { id: 'bad:1', localPath: path.join(atlasCatDir, '001-三分法构图.png') },
+  });
+  assert.equal(badDelOutside.isError, true, 'Deleting file outside outputDir must be rejected');
+
+  const delTarget = path.join(outDir, 'to_delete_e2e.png');
+  fs.writeFileSync(delTarget, makeSyntheticPng({ width: 120, height: 120 }));
+  const okDel = await rpc('tools/call', {
+    name: 'app_delete_gallery_item',
+    arguments: { id: 'local:to_delete_e2e.png', localPath: delTarget },
+  });
+  assert.ok(!okDel.isError);
+  assert.equal(okDel.structuredContent.deleted, true);
+  assert.equal(okDel.structuredContent.deletedFile, true);
+  assert.equal(fs.existsSync(delTarget), false, 'Deleted gallery file must be removed');
+  console.log('PASS: app_delete_gallery_item (outside-outputDir rejected, outputDir delete verified)');
 
   // 14d. app_list_gallery + date filter + direct PNG imagePath capture + traversal guard
   const galAll = await rpc('tools/call', { name: 'app_list_gallery', arguments: {} });

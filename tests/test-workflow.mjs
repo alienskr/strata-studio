@@ -495,6 +495,44 @@ try {
     fs.rmSync(tmpFixDir, { recursive: true, force: true });
   }
 
+  // 9. Negative prompt detection & ConditioningZeroOut safety
+  {
+    const mossNeg = makeKMossFixture();
+    mossNeg['6'] = { class_type: 'CLIPTextEncode', inputs: { clip: ['99', 1], text: 'bad quality' } };
+    mossNeg['8'].inputs.negative = ['6', 0];
+    mossNeg['124'].inputs.negative = ['6', 0];
+    const mossAn = wf.analyzeWorkflow(mossNeg);
+    assert.equal(mossAn.promptNodeInfo?.nodeId, '5');
+    assert.equal(mossAn.negativePromptNodeInfo?.nodeId, '6');
+    assert.equal(mossAn.negativePrompt, 'bad quality');
+    const mossInj = wf.injectWorkflow(mossNeg, mossAn, {
+      rows: mossAn.rows,
+      seed: 101,
+      lockSeed: true,
+      prompt: 'pos kept',
+      negativePrompt: 'watermark, blur',
+    });
+    assert.equal(mossInj.modifiedApi['5'].inputs.text, 'pos kept');
+    assert.equal(mossInj.modifiedApi['6'].inputs.text, 'watermark, blur');
+
+    const kreaNeg = makeKrea2Fixture();
+    kreaNeg['93'] = { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['86', 0] } };
+    kreaNeg['79'].inputs.negative = ['93', 0];
+    kreaNeg['83'].inputs.negative = ['93', 0];
+    const kreaAn = wf.analyzeWorkflow(kreaNeg);
+    assert.equal(kreaAn.promptNodeInfo?.nodeId, '86');
+    assert.equal(kreaAn.negativePromptNodeInfo, null, 'ConditioningZeroOut must not resolve to positive prompt node');
+    const kreaInj = wf.injectWorkflow(kreaNeg, kreaAn, {
+      rows: kreaAn.rows,
+      seed: 123,
+      lockSeed: true,
+      prompt: 'krea pos safe',
+      negativePrompt: 'must not overwrite pos',
+    });
+    assert.equal(kreaInj.modifiedApi['86'].inputs.positive, 'krea pos safe');
+    console.log('PASS: negative prompt detection & ConditioningZeroOut safety');
+  }
+
   console.log('ALL WORKFLOW TESTS PASSED');
 } finally {
   if (fs.existsSync(tmpMod)) fs.unlinkSync(tmpMod);

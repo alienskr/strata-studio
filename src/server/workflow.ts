@@ -258,8 +258,76 @@ function detectPromptNode(api: Record<string, any>, samplerIds: string[]): { inf
     if (ct === 'CLIPTextEncode' && typeof inp.text === 'string') {
       return { info: { nodeId: nid, inputKey: 'text', classType: ct }, prompt: inp.text };
     }
+    if ((ct === 'PrimitiveStringMultiline' || ct === 'PrimitiveString') && typeof inp.value === 'string') {
+      return { info: { nodeId: nid, inputKey: 'value', classType: ct }, prompt: inp.value };
+    }
+    if (ct === 'CR Prompt Text' && typeof inp.prompt === 'string') {
+      return { info: { nodeId: nid, inputKey: 'prompt', classType: ct }, prompt: inp.prompt };
+    }
   }
   return { info: null, prompt: '' };
+}
+
+function detectNegativePromptNode(
+  api: Record<string, any>,
+  samplerIds: string[],
+  positiveNodeId?: string | null,
+): { info: PromptNodeInfo | null; negativePrompt: string } {
+  const negativeStarts: string[] = [];
+  for (const sid of samplerIds) {
+    const neg = api[sid]?.inputs?.negative;
+    if (isLink(neg)) negativeStarts.push(String(neg[0]));
+  }
+  if (negativeStarts.length === 0) {
+    return { info: null, negativePrompt: '' };
+  }
+
+  // BFS strictly without traversing through ConditioningZeroOut
+  const visited = new Set<string>();
+  const queue = [...negativeStarts];
+  while (queue.length > 0) {
+    const nid = queue.shift()!;
+    if (visited.has(nid)) continue;
+    visited.add(nid);
+    const node = api[nid];
+    if (!node) continue;
+    const ct = String(node.class_type || '');
+    if (ct === 'ConditioningZeroOut') continue;
+    const inp = node.inputs || {};
+
+    if (positiveNodeId && nid === positiveNodeId) {
+      if (ct === 'WeiLinPromptUIWithoutLora' && typeof inp.negative === 'string') {
+        return { info: { nodeId: nid, inputKey: 'negative', classType: ct }, negativePrompt: inp.negative };
+      }
+      continue;
+    }
+
+    if (ct === 'WeiLinPromptUIWithoutLora' && typeof inp.negative === 'string') {
+      return { info: { nodeId: nid, inputKey: 'negative', classType: ct }, negativePrompt: inp.negative };
+    }
+    if (ct === 'CLIPTextEncode' && typeof inp.text === 'string') {
+      return { info: { nodeId: nid, inputKey: 'text', classType: ct }, negativePrompt: inp.text };
+    }
+    if (ct === 'Prompt (LoraManager)' && typeof inp.text === 'string') {
+      return { info: { nodeId: nid, inputKey: 'text', classType: ct }, negativePrompt: inp.text };
+    }
+    if ((ct === 'PrimitiveStringMultiline' || ct === 'PrimitiveString') && typeof inp.value === 'string') {
+      return { info: { nodeId: nid, inputKey: 'value', classType: ct }, negativePrompt: inp.value };
+    }
+    if (ct === 'CR Prompt Text' && typeof inp.prompt === 'string') {
+      return { info: { nodeId: nid, inputKey: 'prompt', classType: ct }, negativePrompt: inp.prompt };
+    }
+
+    for (const val of Object.values(inp)) {
+      if (isLink(val)) {
+        const upId = String(val[0]);
+        if (api[upId] && !visited.has(upId)) {
+          queue.push(upId);
+        }
+      }
+    }
+  }
+  return { info: null, negativePrompt: '' };
 }
 
 export function detectSecondPass(api: Record<string, any>, samplerIds?: string[]): SecondPassInfo {
@@ -501,17 +569,20 @@ export function analyzeWorkflow(api: Record<string, any>): WorkflowAnalysis {
 
   const seedResult = detectSeedNode(api, samplerIds);
   const promptResult = detectPromptNode(api, samplerIds);
+  const negativeResult = detectNegativePromptNode(api, samplerIds, promptResult.info?.nodeId || null);
 
   return {
     loraNodeInfo,
     seedNodeInfo: seedResult.info,
     promptNodeInfo: promptResult.info,
+    negativePromptNodeInfo: negativeResult.info,
     samplerIds,
     secondPassInfo,
     rows,
     presetName,
     seed: seedResult.seed,
     prompt: promptResult.prompt,
+    negativePrompt: negativeResult.negativePrompt,
   };
 }
 
@@ -541,6 +612,7 @@ export function injectWorkflow(
     seed?: number;
     lockSeed?: boolean;
     prompt?: string;
+    negativePrompt?: string;
     availableLoras?: string[];
     skipSecondPass?: boolean;
   },
@@ -678,6 +750,15 @@ export function injectWorkflow(
   // 3. Inject prompt (only when provided)
   if (typeof edits.prompt === 'string' && analysis.promptNodeInfo && api[analysis.promptNodeInfo.nodeId]?.inputs) {
     api[analysis.promptNodeInfo.nodeId].inputs[analysis.promptNodeInfo.inputKey] = edits.prompt;
+  }
+
+  // 3b. Inject negative prompt (only when node exists and value provided)
+  if (
+    typeof edits.negativePrompt === 'string' &&
+    analysis.negativePromptNodeInfo &&
+    api[analysis.negativePromptNodeInfo.nodeId]?.inputs
+  ) {
+    api[analysis.negativePromptNodeInfo.nodeId].inputs[analysis.negativePromptNodeInfo.inputKey] = edits.negativePrompt;
   }
 
   // 4. Optional second-pass pruning for fast LoRA comparison

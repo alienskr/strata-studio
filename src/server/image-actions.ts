@@ -378,3 +378,62 @@ export async function copyImageToClipboardNative(opts: {
     }
   }
 }
+
+export async function readClipboardTextNative(): Promise<string> {
+  if (process.platform === 'win32') {
+    const { stdout } = await runExecFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $t = Get-Clipboard -Raw -ErrorAction SilentlyContinue; if ($null -ne $t) { [Console]::Write($t) }",
+      ],
+      process.env,
+      5_000,
+    );
+    return stdout;
+  }
+  if (process.platform === 'darwin') {
+    const { stdout } = await runExecFile('pbpaste', [], process.env, 5_000);
+    return stdout;
+  }
+  try {
+    const { stdout } = await runExecFile('xclip', ['-o', '-selection', 'clipboard'], process.env, 5_000);
+    return stdout;
+  } catch {
+    const { stdout } = await runExecFile('xsel', ['-ob'], process.env, 5_000);
+    return stdout;
+  }
+}
+
+export async function trashOrDeleteFileNative(
+  filePath: string,
+): Promise<{ deleted: boolean; recycled: boolean }> {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) {
+    return { deleted: false, recycled: false };
+  }
+  if (process.platform === 'win32' && process.env.STRATA_DELETE_PERMANENT !== '1') {
+    try {
+      await runExecFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:STRATA_DEL_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+        ],
+        { ...process.env, STRATA_DEL_PATH: resolved },
+        10_000,
+      );
+      if (!fs.existsSync(resolved)) {
+        return { deleted: true, recycled: true };
+      }
+    } catch {
+      // Fall back to permanent unlink if Recycle Bin call fails
+    }
+  }
+  fs.unlinkSync(resolved);
+  return { deleted: true, recycled: false };
+}

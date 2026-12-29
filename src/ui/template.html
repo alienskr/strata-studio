@@ -130,7 +130,27 @@
         <div id="prompt-body" class="ef-collapse" aria-hidden="true">
           <div class="ef-collapse-inner">
             <div class="prompt-body-pad">
-              <textarea id="prompt-input" class="ef-textarea" rows="5" placeholder="正向提示词..."></textarea>
+              <div class="prompt-field">
+                <div class="prompt-field-head">
+                  <span class="eyebrow">// POSITIVE · 正向提示词</span>
+                  <div class="prompt-field-actions">
+                    <button id="btn-pos-paste" class="ef-btn prompt-mini-btn" type="button" title="从剪贴板粘贴到正向提示词">粘贴</button>
+                    <button id="btn-pos-clear" class="ef-btn danger prompt-mini-btn" type="button" title="清空正向提示词">清空</button>
+                  </div>
+                </div>
+                <textarea id="prompt-input" class="ef-textarea" rows="5" placeholder="正向提示词..."></textarea>
+              </div>
+              <div class="prompt-field">
+                <div class="prompt-field-head">
+                  <span class="eyebrow">// NEGATIVE · 反向提示词</span>
+                  <span id="neg-prompt-hint" class="prompt-neg-hint hidden">当前工作流无负向节点</span>
+                  <div class="prompt-field-actions">
+                    <button id="btn-neg-paste" class="ef-btn prompt-mini-btn" type="button" title="从剪贴板粘贴到反向提示词">粘贴</button>
+                    <button id="btn-neg-clear" class="ef-btn danger prompt-mini-btn" type="button" title="清空反向提示词">清空</button>
+                  </div>
+                </div>
+                <textarea id="neg-prompt-input" class="ef-textarea" rows="3" placeholder="反向提示词（留空则使用工作流默认）..."></textarea>
+              </div>
             </div>
           </div>
         </div>
@@ -180,56 +200,78 @@
 
     <section class="pane-runs" aria-label="跑图对比与跑图记录">
       <div class="runs-compare-pane">
-        <div class="section-head">
-          <div>
-            <div class="eyebrow">// RUNS</div>
-            <h2 class="sec-title">对比记录</h2>
-          </div>
-          <div class="runs-head-actions">
-            <div id="runs-density" class="density-group" role="group" aria-label="对比记录每行列数" title="每行显示数量（3～6 列）">
-              <button class="density-btn" data-cols="3" type="button" aria-pressed="false">3</button>
-              <button class="density-btn active" data-cols="4" type="button" aria-pressed="true">4</button>
-              <button class="density-btn" data-cols="5" type="button" aria-pressed="false">5</button>
-              <button class="density-btn" data-cols="6" type="button" aria-pressed="false">6</button>
+        <div class="runs-pane-header">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow">// RUNS</div>
+              <h2 class="sec-title">对比记录</h2>
             </div>
-            <span id="runs-counter" class="fields">0 条</span>
-            <button id="btn-open-compare" class="ef-btn" type="button" disabled>A/B 对比</button>
+            <div class="runs-head-actions">
+              <div id="runs-density" class="density-group" role="group" aria-label="对比记录每行列数" title="每行显示数量（3～6 列）">
+                <button class="density-btn" data-cols="3" type="button" aria-pressed="false">3</button>
+                <button class="density-btn active" data-cols="4" type="button" aria-pressed="true">4</button>
+                <button class="density-btn" data-cols="5" type="button" aria-pressed="false">5</button>
+                <button class="density-btn" data-cols="6" type="button" aria-pressed="false">6</button>
+              </div>
+              <span id="runs-counter" class="fields">0 条</span>
+              <button id="btn-open-compare" class="ef-btn" type="button" disabled>A/B 对比</button>
+              <button id="btn-collapse-compare" class="ef-btn pane-collapse-btn" type="button" aria-expanded="true" title="折叠对比记录到底部">
+                <svg class="ef-ico pane-collapse-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2.5 2.5L6 6L9.5 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
+                  <path d="M2 9.5H10" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                </svg>
+                <span class="pane-collapse-label">折叠</span>
+              </button>
+            </div>
           </div>
         </div>
-        <div id="runs-strip" class="runs-strip"></div>
+        <div class="runs-pane-body">
+          <div id="runs-strip" class="runs-strip"></div>
+        </div>
       </div>
 
       <div id="split-runs-v" class="ef-splitter-h" role="separator" aria-orientation="horizontal" aria-label="调整对比记录与跑图记录上下比例" tabindex="0" title="上下拖动调整分屏比例（双击重置）"></div>
 
       <div class="runs-gallery-pane">
-        <div class="section-head">
-          <div>
-            <div class="eyebrow">// GALLERY</div>
-            <h2 class="sec-title">跑图记录</h2>
-          </div>
-          <div class="runs-head-actions">
-            <div id="gallery-density" class="density-group" role="group" aria-label="跑图记录每行列数" title="每行显示数量（3～6 列）">
-              <button class="density-btn" data-cols="3" type="button" aria-pressed="false">3</button>
-              <button class="density-btn active" data-cols="4" type="button" aria-pressed="true">4</button>
-              <button class="density-btn" data-cols="5" type="button" aria-pressed="false">5</button>
-              <button class="density-btn" data-cols="6" type="button" aria-pressed="false">6</button>
+        <div class="runs-pane-header">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow">// GALLERY</div>
+              <h2 class="sec-title">跑图记录</h2>
             </div>
-            <span id="gallery-counter" class="fields">0 张</span>
-            <button id="btn-gallery-refresh" class="ef-btn" type="button" title="刷新跑图记录">刷新</button>
+            <div class="runs-head-actions">
+              <div id="gallery-density" class="density-group" role="group" aria-label="跑图记录每行列数" title="每行显示数量（3～6 列）">
+                <button class="density-btn" data-cols="3" type="button" aria-pressed="false">3</button>
+                <button class="density-btn active" data-cols="4" type="button" aria-pressed="true">4</button>
+                <button class="density-btn" data-cols="5" type="button" aria-pressed="false">5</button>
+                <button class="density-btn" data-cols="6" type="button" aria-pressed="false">6</button>
+              </div>
+              <span id="gallery-counter" class="fields">0 张</span>
+              <button id="btn-gallery-refresh" class="ef-btn" type="button" title="刷新跑图记录">刷新</button>
+              <button id="btn-collapse-gallery" class="ef-btn pane-collapse-btn" type="button" aria-expanded="true" title="折叠跑图记录到底部">
+                <svg class="ef-ico pane-collapse-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M2.5 2.5L6 6L9.5 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
+                  <path d="M2 9.5H10" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                </svg>
+                <span class="pane-collapse-label">折叠</span>
+              </button>
+            </div>
           </div>
         </div>
-        <div class="gallery-toolbar">
-          <div id="gallery-date-chips" class="gallery-date-chips"></div>
-          <div class="gallery-filter-row">
-            <div id="dd-gallery-date" class="ef-dd gallery-date-dd" data-dd="gallery-date"></div>
-            <input id="gallery-search" class="ef-input gallery-search" type="search" placeholder="搜索文件名 / 标题..." />
+        <div class="runs-pane-body">
+          <div class="gallery-toolbar">
+            <div id="gallery-date-chips" class="gallery-date-chips"></div>
+            <div class="gallery-filter-row">
+              <div id="dd-gallery-date" class="ef-dd gallery-date-dd" data-dd="gallery-date"></div>
+              <input id="gallery-search" class="ef-input gallery-search" type="search" placeholder="搜索文件名 / 标题..." />
+            </div>
           </div>
-        </div>
-        <div id="gallery-strip" class="runs-strip gallery-strip"></div>
-        <div id="gallery-pager" class="gallery-pager hidden">
-          <button id="gallery-prev" class="ef-btn" type="button">← 上一页</button>
-          <span id="gallery-page-info" class="fields">1 / 1</span>
-          <button id="gallery-next" class="ef-btn" type="button">下一页 →</button>
+          <div id="gallery-strip" class="runs-strip gallery-strip"></div>
+          <div id="gallery-pager" class="gallery-pager hidden">
+            <button id="gallery-prev" class="ef-btn" type="button">← 上一页</button>
+            <span id="gallery-page-info" class="fields">1 / 1</span>
+            <button id="gallery-next" class="ef-btn" type="button">下一页 →</button>
+          </div>
         </div>
       </div>
     </section>
@@ -237,36 +279,57 @@
 
   <!-- Mode 02: Workflow Progress & Node Output Preview -->
   <main id="flow-main" class="flow-main hidden" aria-label="跑图流程进度与节点预览">
-    <div class="flow-header">
-      <div class="flow-toolbar">
-        <div class="field-group flow-run-pick">
-          <span class="eyebrow">// TARGET RUN</span>
-          <div id="dd-flow-run" class="ef-dd cmp-dd" data-dd="flow-run"></div>
+    <div id="flow-split" class="flow-split">
+      <section id="flow-previs-pane" class="flow-previs-pane hidden" aria-label="提示词与构图预演流程">
+        <div class="previs-header">
+          <div class="previs-title-row">
+            <div>
+              <div class="eyebrow">// PRE-VIS</div>
+              <h2 class="sec-title">提示词 · 构图预演</h2>
+            </div>
+            <button id="btn-previs-hide" class="ef-btn prompt-mini-btn" type="button" title="收起预演监视分屏">收起</button>
+          </div>
+          <div id="dd-previs-session" class="ef-dd cmp-dd" data-dd="previs-session"></div>
         </div>
-        <button id="btn-flow-live" class="ef-btn flow-live-btn" type="button" title="切换到当前正在运行的工作流"><span class="live-sq" aria-hidden="true"></span>运行中</button>
-        <button id="btn-flow-abort" class="ef-btn danger flow-abort-btn hidden" type="button" title="中止当前流程运行"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
-        <button id="btn-flow-refresh" class="ef-btn" type="button" title="刷新节点状态与出图">刷新</button>
-      </div>
-      <div class="flow-filter-row">
-        <div id="flow-filter-chips" class="filter-chip-row">
-          <button class="ef-chip active" data-ffilter="key" type="button">关键与出图</button>
-          <button class="ef-chip" data-ffilter="images" type="button">仅有图节点</button>
-          <button class="ef-chip" data-ffilter="all" type="button">全部节点</button>
+        <div id="flow-previs-body" class="flow-previs-body"></div>
+      </section>
+
+      <div id="split-flow" class="ef-splitter flow-splitter hidden" role="separator" aria-orientation="vertical" aria-label="调整构图预演与工作流流程宽度比例" tabindex="0" title="拖动调整预演与工作流分屏比例（双击重置）"></div>
+
+      <section id="flow-exec-pane" class="flow-exec-pane" aria-label="工作流节点执行流程">
+        <div class="flow-header">
+          <div class="flow-toolbar">
+            <div class="field-group flow-run-pick">
+              <span class="eyebrow">// TARGET RUN</span>
+              <div id="dd-flow-run" class="ef-dd cmp-dd" data-dd="flow-run"></div>
+            </div>
+            <button id="btn-flow-live" class="ef-btn flow-live-btn" type="button" title="切换到当前正在运行的工作流"><span class="live-sq" aria-hidden="true"></span>运行中</button>
+            <button id="btn-flow-abort" class="ef-btn danger flow-abort-btn hidden" type="button" title="中止当前流程运行"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
+            <button id="btn-flow-refresh" class="ef-btn" type="button" title="刷新节点状态与出图">刷新</button>
+          </div>
+          <div class="flow-filter-row">
+            <div id="flow-filter-chips" class="filter-chip-row">
+              <button class="ef-chip active" data-ffilter="key" type="button">关键与出图</button>
+              <button class="ef-chip" data-ffilter="images" type="button">仅有图节点</button>
+              <button class="ef-chip" data-ffilter="all" type="button">全部节点</button>
+            </div>
+            <button id="btn-toggle-previs" class="ef-chip hidden" type="button" aria-pressed="false" title="展开或收起提示词与构图预演监视面板">预演监视</button>
+            <span id="flow-ws-tag" class="flow-ws-tag">WS 待命</span>
+          </div>
+          <div class="flow-progress-strip">
+            <div class="flow-progress-meta">
+              <span id="flow-status-badge" class="flow-status-badge st-idle">待命</span>
+              <span id="flow-node-count" class="fields">0 / 0 节点</span>
+              <span id="flow-step-text" class="flow-step-text"></span>
+            </div>
+            <div class="flow-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="flow-bar-fill" class="flow-bar-fill" style="width:0%"></div>
+            </div>
+          </div>
         </div>
-        <span id="flow-ws-tag" class="flow-ws-tag">WS 待命</span>
-      </div>
-      <div class="flow-progress-strip">
-        <div class="flow-progress-meta">
-          <span id="flow-status-badge" class="flow-status-badge st-idle">待命</span>
-          <span id="flow-node-count" class="fields">0 / 0 节点</span>
-          <span id="flow-step-text" class="flow-step-text"></span>
-        </div>
-        <div class="flow-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <div id="flow-bar-fill" class="flow-bar-fill" style="width:0%"></div>
-        </div>
-      </div>
+        <div id="flow-nodes" class="flow-nodes" role="list"></div>
+      </section>
     </div>
-    <div id="flow-nodes" class="flow-nodes" role="list"></div>
   </main>
 
   <!-- Mode 03: Composition Atlas & Playbooks -->
@@ -323,7 +386,7 @@
   </section>
 
   <footer id="bar-lora" class="action-bar">
-    <button id="btn-rerun" class="ef-btn go run-primary" type="button">重跑当前配置</button>
+    <button id="btn-rerun" class="ef-btn go run-primary" type="button" title="按当前工作流、LoRA 与提示词配置提交跑图">按配置跑图</button>
     <button id="btn-interrupt" class="ef-btn danger hidden" type="button"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
     <div class="spacer"></div>
     <button id="btn-attach-ctx" class="ef-btn hidden" type="button" title="将当前 LoRA 配置附带到下一条对话">附带到对话</button>
@@ -331,7 +394,7 @@
   </footer>
 
   <footer id="bar-flow" class="action-bar hidden">
-    <button id="btn-flow-rerun" class="ef-btn go run-primary" type="button">重跑当前配置</button>
+    <button id="btn-flow-rerun" class="ef-btn go run-primary" type="button" title="按当前工作流、LoRA 与提示词配置提交跑图">按配置跑图</button>
     <button id="btn-flow-interrupt" class="ef-btn danger hidden" type="button"><span class="stop-sq" aria-hidden="true"></span>中止运行</button>
     <div class="spacer"></div>
     <button id="btn-flow-sync" class="ef-btn" type="button">刷新节点</button>

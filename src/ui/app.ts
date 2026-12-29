@@ -82,6 +82,58 @@ interface RunPipelineSnapshot {
   nodes: PipelineNodeState[];
   updatedAt: string;
 }
+interface PrevisImageRef {
+  label: string;
+  pass: string;
+  path: string;
+}
+interface PrevisBboxItem {
+  label: string;
+  name?: string;
+  bbox: [number, number, number, number];
+  caption?: string;
+}
+interface PrevisStage {
+  id: 'spec' | 'frustum' | 'draft' | 'gate' | 'submit';
+  order: number;
+  title: string;
+  status: 'pending' | 'running' | 'done' | 'warn' | 'error';
+  summary: string;
+  details?: string[];
+  warnings?: string[];
+  images?: PrevisImageRef[];
+  updatedAt?: string;
+}
+interface PrevisSessionSummary {
+  id: string;
+  title: string;
+  source: 'live' | 'workspace' | 'merged';
+  promptId: string | null;
+  status: 'running' | 'done' | 'warn' | 'error';
+  stageCount: number;
+  doneCount: number;
+  hasImages: boolean;
+  updatedAtMs: number;
+}
+interface PrevisSessionDetail extends PrevisSessionSummary {
+  canvasWidth?: number;
+  canvasHeight?: number;
+  compositionSummary?: string;
+  promptTrack?: string;
+  workflowName?: string;
+  palette?: string[];
+  metaTags?: string[];
+  finalPrompt?: string;
+  bboxes?: PrevisBboxItem[];
+  stages: PrevisStage[];
+}
+interface PrevisQueryResult {
+  matchedToRun: boolean;
+  hasLivePrevis: boolean;
+  totalSessions: number;
+  sessions: PrevisSessionSummary[];
+  activeSession: PrevisSessionDetail | null;
+}
 interface RunRecord {
   id: string;
   index: number;
@@ -96,6 +148,7 @@ interface RunRecord {
   seed: number;
   promptSnippet: string;
   fullPrompt: string;
+  negativePrompt?: string;
   durationMs?: number;
   hasImage: boolean;
   localOutputPath?: string | null;
@@ -456,6 +509,7 @@ const state = {
     hasApi: false,
     loraStrategy: 'none',
     loraNodeLabel: '未载入工作流',
+    hasNegativePromptNode: false,
     hasSecondPass: false,
     secondPassSummary: '',
   },
@@ -463,6 +517,7 @@ const state = {
     presetName: '未命名配置',
     rows: [] as LoraRow[],
     prompt: '',
+    negativePrompt: '',
     seed: 1234567890,
     lockSeed: true,
     skipSecondPass: true,
@@ -483,8 +538,11 @@ const state = {
   splitLora: null as number | null,
   splitComp: null as number | null,
   splitRuns: null as number | null,
+  splitFlow: null as number | null,
   runsCols: 4,
   galleryCols: 4,
+  compareCollapsed: false,
+  galleryCollapsed: false,
   galleryDate: 'ALL',
   gallerySearch: '',
   galleryPage: 1,
@@ -517,6 +575,9 @@ const state = {
   } as GlobalLiveStatus,
   flowFilter: 'key' as 'key' | 'images' | 'all',
   flowPipeline: null as RunPipelineSnapshot | null,
+  previsData: null as PrevisQueryResult | null,
+  previsUserOverride: null as 'open' | 'closed' | null,
+  previsSelectedId: '',
   compSubTab: 'curated' as 'curated' | 'atlas',
   compLoaded: false,
   compositions: [] as CuratedComposition[],
@@ -636,7 +697,11 @@ let ddExComp!: EfDropdown;
 let ddExPlay!: EfDropdown;
 let ddPbComp!: EfDropdown;
 let ddFlowRun!: EfDropdown;
+let ddPrevisSession!: EfDropdown;
 let ddGalleryDate!: EfDropdown;
+let submittingSingleRun = false;
+let galleryConfirmTimer: number | null = null;
+let galleryConfirmId = '';
 let gallerySearchTimer: number | null = null;
 let galleryObserver: IntersectionObserver | null = null;
 let galleryFetchInFlight = 0;
@@ -833,6 +898,22 @@ async function copyTextToClipboard(text: string): Promise<void> {
     document.execCommand('copy');
     ta.remove();
   }
+}
+
+async function readClipboardText(): Promise<string> {
+  if (navigator.clipboard?.readText) {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (typeof txt === 'string' && txt.length > 0) return txt;
+    } catch {
+      // Blocked in sandboxed MCP App iframe; fall back to native OS clipboard
+    }
+  }
+  if (!IS_WEB_MODE || IS_LOCAL_HOST) {
+    const res = await callTool<{ text: string }>('app_read_clipboard');
+    return typeof res.text === 'string' ? res.text : '';
+  }
+  throw new Error('当前浏览器环境不允许读取剪贴板，请直接按 Ctrl+V 粘贴');
 }
 
 function buildWorkflowAttachBlock() {
@@ -1299,14 +1380,24 @@ function applySnapshot(data: any) {
   if (data.splitRuns !== undefined) {
     state.splitRuns = typeof data.splitRuns === 'number' ? data.splitRuns : null;
   }
+  if (data.splitFlow !== undefined) {
+    state.splitFlow = typeof data.splitFlow === 'number' ? data.splitFlow : null;
+  }
   if (data.runsCols !== undefined) {
     state.runsCols = clampGridCols(data.runsCols, 4);
   }
   if (data.galleryCols !== undefined) {
     state.galleryCols = clampGridCols(data.galleryCols, 4);
   }
+  if (typeof data.compareCollapsed === 'boolean') {
+    state.compareCollapsed = data.compareCollapsed;
+  }
+  if (typeof data.galleryCollapsed === 'boolean') {
+    state.galleryCollapsed = data.galleryCollapsed;
+  }
   applySplitWidths();
   applyGridDensity();
+  applyPaneCollapse();
   if (data.health) {
     state.online = Boolean(data.health.online);
     state.deviceName = data.health.deviceName || '';
@@ -1476,8 +1567,15 @@ function renderSeedAndPrompt() {
   $('lock-seed-label').textContent = state.draft.lockSeed ? '已锁定' : '每次随机';
 
   const p = state.draft.prompt || '';
+  const neg = state.draft.negativePrompt || '';
   $<HTMLTextAreaElement>('prompt-input').value = p;
-  $('prompt-preview').textContent = p ? p.replace(/\s+/g, ' ').slice(0, 72) : '无提示词内容';
+  $<HTMLTextAreaElement>('neg-prompt-input').value = neg;
+  const negHint = document.getElementById('neg-prompt-hint');
+  if (negHint) {
+    negHint.classList.toggle('hidden', !state.activeWorkflow.hasApi || Boolean(state.activeWorkflow.hasNegativePromptNode));
+  }
+  const posBrief = p ? p.replace(/\s+/g, ' ').slice(0, 62) : '无正向提示词';
+  $('prompt-preview').textContent = neg ? `${posBrief} │ 负向已填` : posBrief;
 }
 
 let lastFlowNodesSig = '';
@@ -1555,7 +1653,7 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
         <button class="ef-btn" data-ract="inspect" data-id="${esc(r.id)}" type="button">对比</button>
         ${attachBtn}
         ${collectBtn}
-        <button class="ef-btn danger" data-ract="delete" data-id="${esc(r.id)}" type="button" title="删除记录">×</button>
+        <button class="ef-btn danger" data-ract="delete" data-id="${esc(r.id)}" type="button" title="删除此对比记录（不删除本地原图）">删除</button>
       </div>
     </div>
   </article>`;
@@ -1567,11 +1665,16 @@ function createRunCardElement(r: RunRecord, isNew: boolean, sig: string): HTMLEl
   return tpl.content.firstElementChild as HTMLElement;
 }
 
-function syncActiveActionButtons() {
-  const anyActive =
+function isAnyTaskActive(): boolean {
+  return (
     state.runs.some((r) => r.status === 'running' || r.status === 'queued') ||
     state.hasLiveQueue ||
-    state.liveStatus.active;
+    state.liveStatus.active
+  );
+}
+
+function syncActiveActionButtons() {
+  const anyActive = isAnyTaskActive();
   $('flow-live-dot')?.classList.toggle('hidden', !anyActive);
   const liveBtn = document.getElementById('btn-flow-live');
   if (liveBtn) {
@@ -1579,13 +1682,24 @@ function syncActiveActionButtons() {
     liveBtn.classList.toggle('has-live', hasLive);
     liveBtn.classList.toggle('go', hasLive);
   }
+  const nextLabel = anyActive ? '加入队列' : '按配置跑图';
+  const nextTitle = anyActive
+    ? '当前已有任务运行中，点击将新跑图任务加入排队'
+    : '按当前工作流、LoRA 与提示词配置提交跑图';
   const rerunBtn = $('btn-rerun');
-  rerunBtn.classList.toggle('busy', anyActive);
-  rerunBtn.textContent = anyActive ? '运行中…' : '重跑当前配置';
+  rerunBtn.classList.remove('busy');
+  rerunBtn.classList.toggle('is-queue-mode', anyActive);
+  rerunBtn.textContent = nextLabel;
+  rerunBtn.title = nextTitle;
   $('btn-interrupt').classList.toggle('hidden', !anyActive);
-  $('btn-flow-rerun')?.classList.toggle('busy', anyActive);
+
   const flowRerunBtn = document.getElementById('btn-flow-rerun');
-  if (flowRerunBtn) flowRerunBtn.textContent = anyActive ? '运行中…' : '重跑当前配置';
+  if (flowRerunBtn) {
+    flowRerunBtn.classList.remove('busy');
+    flowRerunBtn.classList.toggle('is-queue-mode', anyActive);
+    flowRerunBtn.textContent = nextLabel;
+    flowRerunBtn.title = nextTitle;
+  }
   $('btn-flow-interrupt')?.classList.toggle('hidden', !anyActive);
 }
 
@@ -2125,6 +2239,7 @@ function restoreRun(runId: string) {
   state.draft.seed = r.seed;
   state.draft.lockSeed = true;
   if (r.fullPrompt) state.draft.prompt = r.fullPrompt;
+  if (typeof r.negativePrompt === 'string') state.draft.negativePrompt = r.negativePrompt;
   state.dirty = true;
   renderAll(true);
   scheduleSyncDraft();
@@ -2432,6 +2547,7 @@ function renderGallery() {
             <button class="ef-btn" data-gact="saveas" data-gid="${esc(it.id)}" type="button" title="将原图另存到本地">另存为</button>
             <button class="ef-btn" data-gact="copyimg" data-gid="${esc(it.id)}" type="button" title="复制原图到剪贴板">复制图片</button>
             <button class="ef-btn${isAtt ? ' is-attached' : ''}" data-gact="attach" data-gid="${esc(it.id)}" type="button">${attLabel}</button>
+            <button class="ef-btn danger" data-gact="delete" data-gid="${esc(it.id)}" type="button" title="删除此跑图记录（本地文件移入回收站）">删除</button>
           </div>
         </div>
       </article>`;
@@ -2456,7 +2572,12 @@ function renderGallery() {
           if (thumb) loadGalleryThumb(thumb);
         }
       },
-      { root: strip.closest('.runs-gallery-pane'), rootMargin: '160px' },
+      {
+        root: window.innerWidth >= 960
+          ? (strip.closest('.runs-pane-body') || strip.closest('.runs-gallery-pane'))
+          : strip.closest('.studio-main'),
+        rootMargin: '160px',
+      },
     );
     cards.forEach((c) => galleryObserver!.observe(c));
   } else {
@@ -2495,9 +2616,58 @@ function applyGridDensity() {
   });
 }
 
+function applyPaneCollapse() {
+  const paneRuns = document.querySelector('.pane-runs') as HTMLElement | null;
+  if (!paneRuns) return;
+  const cmpCollapsed = Boolean(state.compareCollapsed);
+  const galCollapsed = Boolean(state.galleryCollapsed);
+  paneRuns.classList.toggle('is-compare-collapsed', cmpCollapsed);
+  paneRuns.classList.toggle('is-gallery-collapsed', galCollapsed);
+
+  const cmpBtn = document.getElementById('btn-collapse-compare') as HTMLButtonElement | null;
+  if (cmpBtn) {
+    cmpBtn.classList.toggle('is-collapsed', cmpCollapsed);
+    cmpBtn.setAttribute('aria-expanded', String(!cmpCollapsed));
+    cmpBtn.title = cmpCollapsed ? '展开对比记录' : '折叠对比记录到底部';
+    const lbl = cmpBtn.querySelector('.pane-collapse-label');
+    if (lbl) lbl.textContent = cmpCollapsed ? '展开' : '折叠';
+  }
+  const cmpHead = paneRuns.querySelector('.runs-compare-pane > .runs-pane-header') as HTMLElement | null;
+  if (cmpHead) cmpHead.title = cmpCollapsed ? '点击展开对比记录' : '';
+
+  const galBtn = document.getElementById('btn-collapse-gallery') as HTMLButtonElement | null;
+  if (galBtn) {
+    galBtn.classList.toggle('is-collapsed', galCollapsed);
+    galBtn.setAttribute('aria-expanded', String(!galCollapsed));
+    galBtn.title = galCollapsed ? '展开跑图记录' : '折叠跑图记录到底部';
+    const lbl = galBtn.querySelector('.pane-collapse-label');
+    if (lbl) lbl.textContent = galCollapsed ? '展开' : '折叠';
+  }
+  const galHead = paneRuns.querySelector('.runs-gallery-pane > .runs-pane-header') as HTMLElement | null;
+  if (galHead) galHead.title = galCollapsed ? '点击展开跑图记录' : '';
+
+  if (!cmpCollapsed && !galCollapsed) {
+    applySplitWidths();
+  }
+}
+
+function togglePaneCollapse(target: 'compare' | 'gallery') {
+  if (target === 'compare') state.compareCollapsed = !state.compareCollapsed;
+  else state.galleryCollapsed = !state.galleryCollapsed;
+  applyPaneCollapse();
+  callTool('app_save_settings', {
+    compareCollapsed: state.compareCollapsed,
+    galleryCollapsed: state.galleryCollapsed,
+  }).catch(() => {});
+}
+
 function applySplitWidths() {
   applyOneSplit(document.querySelector('main.studio-main') as HTMLElement | null, '--split-lora-w', state.splitLora, 320, 320);
   applyOneSplit(document.getElementById('comp-curated-view'), '--split-comp-w', state.splitComp, 280, 340);
+  const flowSplit = document.getElementById('flow-split');
+  if (flowSplit && flowSplit.classList.contains('has-previs')) {
+    applyOneSplit(flowSplit, '--split-flow-w', state.splitFlow, 280, 320);
+  }
   const runsPane = document.querySelector('.pane-runs') as HTMLElement | null;
   if (runsPane) {
     if (state.splitRuns === null || !Number.isFinite(state.splitRuns)) {
@@ -2656,7 +2826,7 @@ function wireSplitter(opts: {
   handleId: string;
   container: HTMLElement | null;
   cssVar: string;
-  stateKey: 'splitLora' | 'splitComp';
+  stateKey: 'splitLora' | 'splitComp' | 'splitFlow';
   minLeft: number;
   minRight: number;
 }) {
@@ -2955,6 +3125,14 @@ function wireEvents() {
     minLeft: 280,
     minRight: 340,
   });
+  wireSplitter({
+    handleId: 'split-flow',
+    container: document.getElementById('flow-split'),
+    cssVar: '--split-flow-w',
+    stateKey: 'splitFlow',
+    minLeft: 280,
+    minRight: 320,
+  });
   wireVerticalSplitter({
     handleId: 'split-runs-v',
     container: document.querySelector('.pane-runs') as HTMLElement | null,
@@ -2970,6 +3148,31 @@ function wireEvents() {
     });
   });
   applyGridDensity();
+  applyPaneCollapse();
+  $('btn-collapse-compare').addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePaneCollapse('compare');
+  });
+  $('btn-collapse-gallery').addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePaneCollapse('gallery');
+  });
+  const cmpHead = document.querySelector('.runs-compare-pane > .runs-pane-header');
+  if (cmpHead) {
+    cmpHead.addEventListener('click', (e) => {
+      if (state.compareCollapsed && !(e.target as HTMLElement).closest('button')) {
+        togglePaneCollapse('compare');
+      }
+    });
+  }
+  const galHead = document.querySelector('.runs-gallery-pane > .runs-pane-header');
+  if (galHead) {
+    galHead.addEventListener('click', (e) => {
+      if (state.galleryCollapsed && !(e.target as HTMLElement).closest('button')) {
+        togglePaneCollapse('gallery');
+      }
+    });
+  }
   $('runs-density').addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-cols]') as HTMLButtonElement | null;
     if (!btn) return;
@@ -3204,6 +3407,79 @@ function wireEvents() {
         refreshAllAttachUi();
         showToast(err?.message || '附带失败');
       }
+      return;
+    }
+
+    if (act === 'delete') {
+      const btn = el as HTMLButtonElement;
+      if (galleryConfirmId !== item.id || btn.dataset.confirmDelete !== '1') {
+        document.querySelectorAll('#gallery-strip button[data-gact="delete"].is-confirming').forEach((prev) => {
+          prev.classList.remove('is-confirming');
+          (prev as HTMLButtonElement).dataset.confirmDelete = '0';
+          prev.textContent = '删除';
+        });
+        if (galleryConfirmTimer) clearTimeout(galleryConfirmTimer);
+        galleryConfirmId = item.id;
+        btn.dataset.confirmDelete = '1';
+        btn.classList.add('is-confirming');
+        btn.textContent = '确认删除';
+        galleryConfirmTimer = window.setTimeout(() => {
+          galleryConfirmTimer = null;
+          if (galleryConfirmId === item.id) {
+            galleryConfirmId = '';
+            btn.dataset.confirmDelete = '0';
+            btn.classList.remove('is-confirming');
+            btn.textContent = '删除';
+          }
+        }, 3500);
+        return;
+      }
+
+      if (galleryConfirmTimer) {
+        clearTimeout(galleryConfirmTimer);
+        galleryConfirmTimer = null;
+      }
+      galleryConfirmId = '';
+      btn.disabled = true;
+      btn.textContent = '删除中…';
+      try {
+        const res = await callTool<{ deleted: boolean; deletedFile: boolean; recycled: boolean }>(
+          'app_delete_gallery_item',
+          {
+            id: item.id,
+            localPath: item.localPath || undefined,
+            promptId: item.promptId || undefined,
+          },
+        );
+        if (item.localPath) {
+          atlasImageCache.delete(item.localPath);
+          cardThumbCache.delete(`path:${item.localPath}`);
+        }
+        if (item.comfyImage) {
+          const ck = comfyImgKey(item.comfyImage);
+          comfyImgCache.delete(ck);
+          cardThumbCache.delete(`comfy:${ck}`);
+        }
+        const attKey = `gal:${item.id}`;
+        if (attachedSourceWorkflows.delete(attKey)) {
+          syncAllAttachedContext().catch(() => {});
+          refreshAllAttachUi();
+        }
+        state.galleryItems = state.galleryItems.filter((x) => x.id !== item.id);
+        renderGallery();
+        void loadGallery(false);
+        showToast(
+          res.deletedFile
+            ? (res.recycled ? `已移至回收站：${item.filename}` : `已删除文件：${item.filename}`)
+            : `已删除跑图记录：${item.title}`,
+        );
+      } catch (err: any) {
+        btn.disabled = false;
+        btn.dataset.confirmDelete = '0';
+        btn.classList.remove('is-confirming');
+        btn.textContent = '删除';
+        showToast(err?.message || '删除跑图记录失败');
+      }
     }
   });
 
@@ -3284,6 +3560,7 @@ function wireEvents() {
       renderGlobalRunBar();
       applySplitWidths();
       applyGridDensity();
+      applyPaneCollapse();
       void loadGallery(false);
       void pollGlobalLiveStatus();
       if (state.mode === 'flow') {
@@ -3792,8 +4069,63 @@ function wireEvents() {
   });
   $('prompt-input').addEventListener('input', (e) => {
     state.draft.prompt = (e.target as HTMLTextAreaElement).value;
-    $('prompt-preview').textContent = state.draft.prompt.replace(/\s+/g, ' ').slice(0, 72) || '无提示词内容';
+    const neg = state.draft.negativePrompt || '';
+    const posBrief = state.draft.prompt.replace(/\s+/g, ' ').slice(0, 62) || '无正向提示词';
+    $('prompt-preview').textContent = neg ? `${posBrief} │ 负向已填` : posBrief;
     scheduleSyncDraft();
+  });
+  $('neg-prompt-input').addEventListener('input', (e) => {
+    state.draft.negativePrompt = (e.target as HTMLTextAreaElement).value;
+    const p = state.draft.prompt || '';
+    const posBrief = p.replace(/\s+/g, ' ').slice(0, 62) || '无正向提示词';
+    $('prompt-preview').textContent = state.draft.negativePrompt ? `${posBrief} │ 负向已填` : posBrief;
+    scheduleSyncDraft();
+  });
+  const pasteIntoPrompt = async (target: 'pos' | 'neg', btnId: string) => {
+    const btn = $(btnId) as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const text = await readClipboardText();
+      if (!text) {
+        showToast('剪贴板为空');
+        return;
+      }
+      if (target === 'pos') {
+        state.draft.prompt = text;
+        $<HTMLTextAreaElement>('prompt-input').value = text;
+      } else {
+        state.draft.negativePrompt = text;
+        $<HTMLTextAreaElement>('neg-prompt-input').value = text;
+      }
+      renderSeedAndPrompt();
+      scheduleSyncDraft();
+      flashDone(btn);
+      showToast(target === 'pos' ? '已粘贴正向提示词' : '已粘贴反向提示词');
+    } catch (err: any) {
+      showToast(err?.message || '读取剪贴板失败');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $('btn-pos-paste').addEventListener('click', () => void pasteIntoPrompt('pos', 'btn-pos-paste'));
+  $('btn-neg-paste').addEventListener('click', () => void pasteIntoPrompt('neg', 'btn-neg-paste'));
+  $('btn-pos-clear').addEventListener('click', () => {
+    if (!state.draft.prompt && !$<HTMLTextAreaElement>('prompt-input').value) return;
+    state.draft.prompt = '';
+    $<HTMLTextAreaElement>('prompt-input').value = '';
+    renderSeedAndPrompt();
+    scheduleSyncDraft();
+    flashDone($('btn-pos-clear'));
+    showToast('已清空正向提示词');
+  });
+  $('btn-neg-clear').addEventListener('click', () => {
+    if (!state.draft.negativePrompt && !$<HTMLTextAreaElement>('neg-prompt-input').value) return;
+    state.draft.negativePrompt = '';
+    $<HTMLTextAreaElement>('neg-prompt-input').value = '';
+    renderSeedAndPrompt();
+    scheduleSyncDraft();
+    flashDone($('btn-neg-clear'));
+    showToast('已清空反向提示词');
   });
 
   // Weight sweep accordion
@@ -4099,14 +4431,17 @@ function wireEvents() {
       }
     } else if (act === 'collect') await openCollectExemplarDialog(id);
     else if (act === 'delete') {
+      const removed = state.runs.find((r) => r.id === id);
       try {
         await callTool('app_delete_run', { runId: id });
         state.runs = state.runs.filter((r) => r.id !== id);
         imageCache.delete(id);
+        cardThumbCache.delete(`run:${id}`);
         if (attachedRunIds.delete(id)) {
           syncAllAttachedContext().catch(() => {});
         }
         renderRuns();
+        showToast(removed ? `已删除对比记录 #${pad2(removed.index)}` : '已删除对比记录');
       } catch (err: any) {
         showToast(err?.message || '删除失败');
       }
@@ -4126,21 +4461,38 @@ function wireEvents() {
 
   // Action bar
   $('btn-rerun').addEventListener('click', async () => {
+    if (submittingSingleRun) return;
+    const wasActive = isAnyTaskActive();
+    submittingSingleRun = true;
     try {
       await callTool('app_sync_draft', state.draft);
       const res = await callTool<{ runs: RunRecord[] }>('app_submit_run', { mode: 'single' });
       state.runs.unshift(...res.runs);
-      if (res.runs[0]) {
-        state.flowRunId = res.runs[0].id;
-        state.flowSelectedKey = `run:${res.runs[0].id}`;
+      const created = res.runs[0];
+      if (created && !wasActive) {
+        state.flowRunId = created.id;
+        state.flowSelectedKey = `run:${created.id}`;
       }
       renderRuns();
+      syncActiveActionButtons();
       ensurePolling();
       void pollGlobalLiveStatus();
-      if (state.mode === 'flow') void loadFlowPipeline(true);
-      showToast('已提交重跑任务');
+      if (state.mode === 'flow') void loadFlowPipeline(false);
+      flashDone($('btn-rerun'));
+      if (state.mode === 'flow') flashDone($('btn-flow-rerun'));
+      if (created) {
+        showToast(
+          wasActive
+            ? `已加入跑图队列（#${pad2(created.index)} 排队中）`
+            : `已提交跑图任务（#${pad2(created.index)}）`,
+        );
+      } else {
+        showToast(wasActive ? '已加入跑图队列' : '已提交跑图任务');
+      }
     } catch (err: any) {
       showToast(err?.message || '提交失败');
+    } finally {
+      submittingSingleRun = false;
     }
   });
 
@@ -4195,6 +4547,76 @@ function wireEvents() {
     state.flowSelectedKey = val;
     if (val.startsWith('run:')) state.flowRunId = val.slice(4);
     void loadFlowPipeline(true);
+  });
+  ddPrevisSession = new EfDropdown($('dd-previs-session'), (sid) => {
+    state.previsSelectedId = sid;
+    void loadPrevisSession(sid);
+  });
+  $('btn-toggle-previs').addEventListener('click', () => {
+    const curOpen = $('flow-split').classList.contains('has-previs');
+    if (curOpen) {
+      state.previsUserOverride = 'closed';
+      renderPrevisView();
+    } else {
+      state.previsUserOverride = 'open';
+      if (state.previsData?.activeSession) {
+        renderPrevisView();
+      } else {
+        void loadPrevisSession(state.previsSelectedId || undefined);
+      }
+    }
+    requestAnimationFrame(applySplitWidths);
+  });
+  $('btn-previs-hide').addEventListener('click', () => {
+    state.previsUserOverride = 'closed';
+    renderPrevisView();
+    requestAnimationFrame(applySplitWidths);
+  });
+  $('flow-previs-body').addEventListener('click', async (e) => {
+    const target = e.target as HTMLElement;
+    const imgCard = target.closest('[data-previs-img]') as HTMLElement | null;
+    if (imgCard) {
+      const imgPath = imgCard.dataset.previsImg || '';
+      const label = imgCard.dataset.previsLabel || '3D 预演图';
+      if (!imgPath) return;
+      await openPreviewLightbox({
+        eyebrow: '// 3D PRE-VIS PASS',
+        title: label,
+        imagePath: imgPath,
+        meta: imgPath,
+        atlasRelPath: null,
+      });
+      return;
+    }
+    const copyBtn = target.closest('[data-previs-copy-prompt]') as HTMLButtonElement | null;
+    if (copyBtn) {
+      const txt = state.previsData?.activeSession?.finalPrompt || '';
+      if (!txt) return;
+      await copyTextToClipboard(txt);
+      flashDone(copyBtn);
+      showToast('已复制预演提示词');
+      return;
+    }
+    const applyBtn = target.closest('[data-previs-apply-prompt]') as HTMLButtonElement | null;
+    if (applyBtn) {
+      const txt = state.previsData?.activeSession?.finalPrompt || '';
+      if (!txt) return;
+      state.draft.prompt = txt;
+      renderSeedAndPrompt();
+      scheduleSyncDraft();
+      flashDone(applyBtn);
+      showToast('已填入正向提示词框');
+      return;
+    }
+    const jumpBtn = target.closest('[data-previs-jump-run]') as HTMLElement | null;
+    if (jumpBtn) {
+      const pid = jumpBtn.dataset.previsJumpRun || '';
+      if (!pid) return;
+      const hitRun = state.runs.find((r) => r.promptId === pid);
+      state.flowSelectedKey = hitRun ? `run:${hitRun.id}` : `prompt:${pid}`;
+      if (hitRun) state.flowRunId = hitRun.id;
+      void loadFlowPipeline(true);
+    }
   });
 
   // Flow view controls
@@ -4858,10 +5280,22 @@ async function loadFlowPipeline(forceRender = false, preferLive = false) {
       liveKey?: string | null;
       flowOptions?: FlowOption[];
       hasLiveQueue?: boolean;
+      previs?: PrevisQueryResult;
     }>('app_get_run_pipeline', {
       selectedKey: preferLive ? undefined : (state.flowSelectedKey || undefined),
       preferLive: preferLive || undefined,
     });
+    if (res.previs) {
+      if (state.previsSelectedId && res.previs.activeSession?.id !== state.previsSelectedId && state.previsUserOverride === 'open') {
+        state.previsData = {
+          ...res.previs,
+          activeSession: state.previsData?.activeSession || res.previs.activeSession,
+        };
+      } else {
+        state.previsData = res.previs;
+        if (res.previs.activeSession) state.previsSelectedId = res.previs.activeSession.id;
+      }
+    }
     if (Array.isArray(res.flowOptions)) {
       state.flowOptions = res.flowOptions;
     }
@@ -4930,6 +5364,7 @@ async function loadFlowPipeline(forceRender = false, preferLive = false) {
       }
       if (state.mode === 'flow' || forceRender) {
         renderFlowView();
+        renderPrevisView();
       }
       if (preferLive) {
         if (res.liveKey) {
@@ -4979,6 +5414,209 @@ function loadLazyComfyImages(container: HTMLElement) {
       })
       .catch(() => comfyImgCache.delete(key));
   });
+}
+
+function renderPrevisBboxSvg(session: PrevisSessionDetail): string {
+  const items = session.bboxes || [];
+  if (items.length === 0) return '';
+  const w = session.canvasWidth && session.canvasWidth > 0 ? session.canvasWidth : 1024;
+  const h = session.canvasHeight && session.canvasHeight > 0 ? session.canvasHeight : 1024;
+  const rects = items
+    .slice(0, 14)
+    .map((it) => {
+      const [x1, y1, x2, y2] = it.bbox;
+      const rx = Math.max(0, Math.min(w, x1));
+      const ry = Math.max(0, Math.min(h, y1));
+      const rw = Math.max(8, Math.min(w - rx, x2 - x1));
+      const rh = Math.max(8, Math.min(h - ry, y2 - y1));
+      const isChar = it.label === 'character';
+      const stroke = isChar ? '#FFFA00' : 'var(--ef-ink-2)';
+      const fill = isChar ? 'rgba(255,250,0,0.14)' : 'rgba(128,128,128,0.08)';
+      const text = (it.name || it.label || '').slice(0, 16);
+      const fontSize = Math.max(18, Math.round(Math.min(w, h) * 0.032));
+      return `<g>
+        <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${fill}" stroke="${stroke}" stroke-width="${isChar ? Math.max(3, Math.round(w * 0.004)) : Math.max(2, Math.round(w * 0.002))}" stroke-dasharray="${isChar ? '' : '10 6'}" />
+        ${text ? `<text x="${rx + 8}" y="${ry + fontSize + 4}" fill="${isChar ? 'var(--ef-ink)' : 'var(--ef-ink-2)'}" font-size="${fontSize}" font-family="Saira,sans-serif" font-weight="700">${esc(text)}</text>` : ''}
+      </g>`;
+    })
+    .join('');
+  return `<div class="previs-bbox-wrap">
+    <svg class="previs-bbox-svg" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="空间布局线框示意图">
+      <rect x="0" y="0" width="${w}" height="${h}" fill="var(--ef-panel)" stroke="var(--ef-rule)" stroke-width="2" />
+      <line x1="${w / 3}" y1="0" x2="${w / 3}" y2="${h}" stroke="var(--ef-rule)" stroke-width="1" stroke-dasharray="8 8" />
+      <line x1="${(w * 2) / 3}" y1="0" x2="${(w * 2) / 3}" y2="${h}" stroke="var(--ef-rule)" stroke-width="1" stroke-dasharray="8 8" />
+      <line x1="0" y1="${h / 3}" x2="${w}" y2="${h / 3}" stroke="var(--ef-rule)" stroke-width="1" stroke-dasharray="8 8" />
+      <line x1="0" y1="${(h * 2) / 3}" x2="${w}" y2="${(h * 2) / 3}" stroke="var(--ef-rule)" stroke-width="1" stroke-dasharray="8 8" />
+      ${rects}
+    </svg>
+  </div>`;
+}
+
+const PREVIS_STATE_LABELS: Record<PrevisStage['status'], string> = {
+  pending: '待命',
+  running: '进行中',
+  done: '完成',
+  warn: '提示',
+  error: '报错',
+};
+
+let lastPrevisSig = '';
+
+async function loadPrevisSession(sessionId?: string) {
+  try {
+    const res = await callTool<PrevisQueryResult>('app_get_previs_pipeline', {
+      sessionId: sessionId || undefined,
+      includeLatest: !sessionId,
+    });
+    state.previsData = res;
+    if (res.activeSession) state.previsSelectedId = res.activeSession.id;
+    renderPrevisView();
+    requestAnimationFrame(applySplitWidths);
+  } catch (err: any) {
+    showToast(err?.message || '读取预演流程失败');
+  }
+}
+
+function renderPrevisView() {
+  const split = document.getElementById('flow-split');
+  const pane = document.getElementById('flow-previs-pane');
+  const handle = document.getElementById('split-flow');
+  const toggleBtn = document.getElementById('btn-toggle-previs');
+  const body = document.getElementById('flow-previs-body');
+  if (!split || !pane || !handle || !toggleBtn || !body) return;
+
+  const data = state.previsData;
+  const total = data?.totalSessions || 0;
+  toggleBtn.classList.toggle('hidden', total === 0);
+
+  const autoShow = Boolean(data && (data.matchedToRun || data.hasLivePrevis));
+  const hasSession = Boolean(data?.activeSession);
+  const shouldShow =
+    state.previsUserOverride === 'open'
+      ? total > 0
+      : state.previsUserOverride === 'closed'
+        ? false
+        : autoShow && hasSession;
+
+  toggleBtn.classList.toggle('active', shouldShow);
+  toggleBtn.setAttribute('aria-pressed', String(shouldShow));
+  toggleBtn.textContent = total > 0 ? `预演监视 (${total})` : '预演监视';
+
+  split.classList.toggle('has-previs', shouldShow);
+  pane.classList.toggle('hidden', !shouldShow);
+  handle.classList.toggle('hidden', !shouldShow);
+  if (!shouldShow) {
+    return;
+  }
+
+  requestAnimationFrame(applySplitWidths);
+
+  if (data && ddPrevisSession) {
+    const opts: DropdownOption[] = data.sessions.map((s) => ({
+      value: s.id,
+      label: s.title,
+      meta: `${s.doneCount}/${s.stageCount} 步`,
+    }));
+    const curVal = data.activeSession?.id || opts[0]?.value || '';
+    ddPrevisSession.setOptions(opts, curVal);
+  }
+
+  const session = data?.activeSession;
+  if (!session) {
+    lastPrevisSig = '';
+    body.innerHTML = `<div class="runs-empty">暂无可显示的提示词 / 构图预演记录。</div>`;
+    return;
+  }
+
+  const sig = [
+    session.id,
+    session.status,
+    session.updatedAtMs,
+    session.stageCount,
+    session.doneCount,
+    session.finalPrompt?.length || 0,
+    session.bboxes?.length || 0,
+    ...session.stages.map((st) => `${st.id}:${st.status}:${st.images?.length || 0}:${st.warnings?.length || 0}`),
+  ].join('|');
+  if (sig === lastPrevisSig && body.children.length > 0) return;
+  lastPrevisSig = sig;
+
+  const metaChips: string[] = [];
+  if (session.canvasWidth && session.canvasHeight) {
+    metaChips.push(`<span class="pb-ratio">${session.canvasWidth}×${session.canvasHeight}</span>`);
+  }
+  if (session.promptTrack) metaChips.push(`<span class="pb-tag">${esc(session.promptTrack)}</span>`);
+  if (session.workflowName) metaChips.push(`<span class="pb-tag">${esc(session.workflowName)}</span>`);
+  const srcLabel = session.source === 'live' ? '实时上报' : session.source === 'merged' ? '实时 + 工作区' : '工作区记录';
+  metaChips.push(`<span class="pb-tag">${srcLabel}</span>`);
+
+  const paletteHtml = session.palette?.length
+    ? `<div class="previs-palette">${session.palette.map((c) => `<span class="diff-tag">${esc(c)}</span>`).join('')}</div>`
+    : '';
+  const jumpHtml = session.promptId
+    ? `<button class="ef-btn prompt-mini-btn" data-previs-jump-run="${esc(session.promptId)}" type="button" title="在右侧节点流程中定位该次跑图">定位右侧跑图</button>`
+    : '';
+  const summaryHtml = `<div class="previs-summary-box">
+    <div class="previs-meta-grid">${metaChips.join('')}${jumpHtml}</div>
+    ${session.compositionSummary ? `<div class="previs-summary-text">${esc(session.compositionSummary)}</div>` : ''}
+    ${paletteHtml}
+  </div>`;
+
+  const bboxHtml = renderPrevisBboxSvg(session);
+
+  const stagesHtml = session.stages
+    .map((st) => {
+      const detailsHtml = st.details?.length
+        ? `<div class="previs-detail-lines">${st.details.map((d) => `<div>${esc(d)}</div>`).join('')}</div>`
+        : '';
+      const warnsHtml = st.warnings?.length
+        ? st.warnings.map((w) => `<div class="previs-warn-box">${esc(w)}</div>`).join('')
+        : '';
+      const imgsHtml = st.images?.length
+        ? `<div class="previs-thumbs">${st.images
+            .map((im) => {
+              const cached = atlasImageCache.get(im.path);
+              const inner = cached ? `<img src="${cached}" alt="${esc(im.label)}" />` : `<span>${esc(im.label)}</span>`;
+              return `<button class="previs-thumb-card" data-previs-img="${esc(im.path)}" data-previs-label="${esc(im.label)}" type="button">
+                <div class="previs-thumb-box" data-lazy-path="${esc(im.path)}">${inner}</div>
+                <div class="previs-thumb-cap">${esc(im.label)}</div>
+              </button>`;
+            })
+            .join('')}</div>`
+        : '';
+      return `<article class="previs-card st-${st.status}">
+        <div class="previs-card-head">
+          <span class="flow-node-ord">${pad2(st.order)}</span>
+          <span class="previs-card-title">${esc(st.title)}</span>
+          <span class="previs-card-state">${esc(PREVIS_STATE_LABELS[st.status] || st.status)}</span>
+        </div>
+        <div class="previs-card-summary">${esc(st.summary)}</div>
+        ${detailsHtml}
+        ${warnsHtml}
+        ${imgsHtml}
+        ${st.id === 'draft' ? bboxHtml : ''}
+      </article>`;
+    })
+    .join('');
+
+  const fallbackBbox = !session.stages.some((st) => st.id === 'draft') && bboxHtml ? bboxHtml : '';
+
+  const promptHtml = session.finalPrompt
+    ? `<div class="previs-prompt-box">
+        <div class="previs-prompt-head">
+          <span class="eyebrow">// FINAL PROMPT</span>
+          <span class="fields">${session.finalPrompt.length} 字符</span>
+          <div class="prompt-field-actions">
+            <button class="ef-btn prompt-mini-btn" data-previs-copy-prompt="1" type="button">复制提示词</button>
+            <button class="ef-btn go prompt-mini-btn" data-previs-apply-prompt="1" type="button">填入正向框</button>
+          </div>
+        </div>
+        <pre class="previs-prompt-text">${esc(session.finalPrompt)}</pre>
+      </div>`
+    : '';
+
+  body.innerHTML = `${summaryHtml}${stagesHtml}${fallbackBbox}${promptHtml}`;
+  loadLazyAtlasImages(body);
 }
 
 function renderFlowView() {

@@ -234,6 +234,7 @@ export async function listGallery(opts: {
   comfyUrl: string;
   runs: RunRecord[];
   comfy: ComfyClient;
+  hiddenPromptIds?: Set<string>;
   date?: string;
   search?: string;
   page?: number;
@@ -299,6 +300,7 @@ export async function listGallery(opts: {
     history.forEach((h, idx) => {
       if (!h.images || h.images.length === 0) return;
       if (seenPromptIds.has(h.promptId)) return;
+      if (opts.hiddenPromptIds?.has(h.promptId)) return;
       const primary = h.images.find((i) => i.type === 'output') || h.images[0];
       const mtimeMs = typeof h.timestampMs === 'number' && Number.isFinite(h.timestampMs)
         ? h.timestampMs

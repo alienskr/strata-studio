@@ -47,7 +47,7 @@ export interface SeedNodeInfo {
 
 export interface PromptNodeInfo {
   nodeId: string;
-  inputKey: 'positive' | 'text';
+  inputKey: 'positive' | 'negative' | 'text' | 'value' | 'prompt';
   classType: string;
 }
 
@@ -62,12 +62,14 @@ export interface WorkflowAnalysis {
   loraNodeInfo: LoraNodeInfo;
   seedNodeInfo: SeedNodeInfo | null;
   promptNodeInfo: PromptNodeInfo | null;
+  negativePromptNodeInfo?: PromptNodeInfo | null;
   samplerIds: string[];
   secondPassInfo?: SecondPassInfo;
   rows: LoraRow[];
   presetName: string;
   seed: number;
   prompt: string;
+  negativePrompt?: string;
 }
 
 export interface ActiveWorkflow {
@@ -84,6 +86,7 @@ export interface DraftState {
   presetName: string;
   rows: LoraRow[];
   prompt: string;
+  negativePrompt?: string;
   seed: number;
   lockSeed: boolean;
   skipSecondPass?: boolean;
@@ -164,6 +167,7 @@ export interface RunRecord {
   seed: number;
   promptSnippet: string;
   fullPrompt: string;
+  negativePrompt?: string;
   startedAt?: string;
   durationMs?: number;
   comfyImage?: ComfyImageRef | null;
@@ -190,8 +194,12 @@ export interface StudioState {
   splitLora?: number | null;
   splitComp?: number | null;
   splitRuns?: number | null;
+  splitFlow?: number | null;
   runsCols?: number | null;
   galleryCols?: number | null;
+  compareCollapsed?: boolean;
+  galleryCollapsed?: boolean;
+  hiddenGalleryPromptIds?: string[];
 }
 
 export function resolveDataDir(cliDataDir?: string): string {
@@ -225,6 +233,7 @@ export function defaultState(workspaceDir: string, dataDir: string): StudioState
       presetName: '未命名配置',
       rows: [],
       prompt: '',
+      negativePrompt: '',
       seed: 1234567890,
       lockSeed: true,
       skipSecondPass: true,

@@ -330,6 +330,25 @@ export class ComfyClient {
     }
   }
 
+  public async deleteHistoryItem(baseUrl: string, promptId: string): Promise<boolean> {
+    if (!promptId || !promptId.trim()) return false;
+    const url = normalizeUrl(baseUrl);
+    try {
+      const res = await fetchWithTimeout(
+        `${url}/history`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ delete: [promptId.trim()] }),
+        },
+        4000,
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   public async fetchImageBuffer(baseUrl: string, img: ComfyImageRef): Promise<{ buffer: Buffer; mimeType: string } | null> {
     const url = normalizeUrl(baseUrl);
     const qs = new URLSearchParams({

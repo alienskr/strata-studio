@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { ComfyClient } from './comfy.js';
 import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
 import { extractPngPromptGraph, listGallery } from './gallery.js';
-import { copyImageToClipboardNative, saveImageAsNative } from './image-actions.js';
+import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative } from './image-actions.js';
+import { PrevisStore, queryPrevisPipeline } from './previs.js';
 import { ThumbCache } from './thumbs.js';
 import { startWebServer, type AppToolEntry, type StartedWebServer } from './web-server.js';
 import { ensureDir, resolveDataDir, StateStore, type CustomCompositionPlaybook, type LoraRow, type RunRecord } from './state.js';
@@ -58,6 +59,7 @@ const APP_URI = 'ui://strata-studio/app.html';
 
 const store = new StateStore(dataDir, workspaceDir);
 const thumbCache = new ThumbCache(dataDir);
+const previsStore = new PrevisStore(dataDir);
 const comfy = new ComfyClient();
 const noComfyWs = process.argv.includes('--no-comfy-ws') || process.env.STRATA_NO_COMFY_WS === '1';
 const COMFY_CLIENT_ID = parseArg('--client-id') || process.env.STRATA_CLIENT_ID || 'strata-studio';
@@ -124,6 +126,7 @@ function compactRun(r: RunRecord) {
     seed: r.seed,
     promptSnippet: r.promptSnippet,
     fullPrompt: r.fullPrompt,
+    negativePrompt: r.negativePrompt || '',
     durationMs: r.durationMs,
     hasImage: Boolean(r.localOutputPath || r.comfyImage),
     localOutputPath: r.localOutputPath || null,
@@ -159,8 +162,11 @@ function compactSnapshot(includeWorkflows = true) {
     splitLora: store.state.splitLora ?? null,
     splitComp: store.state.splitComp ?? null,
     splitRuns: store.state.splitRuns ?? null,
+    splitFlow: store.state.splitFlow ?? null,
     runsCols: store.state.runsCols ?? null,
     galleryCols: store.state.galleryCols ?? null,
+    compareCollapsed: Boolean(store.state.compareCollapsed),
+    galleryCollapsed: Boolean(store.state.galleryCollapsed),
     activeWorkflow: {
       source: wf.source,
       title: wf.title,
@@ -172,6 +178,7 @@ function compactSnapshot(includeWorkflows = true) {
       loraNodeLabel: wf.analysis?.loraNodeInfo.label || '未载入工作流',
       hasSeedNode: Boolean(wf.analysis?.seedNodeInfo),
       hasPromptNode: Boolean(wf.analysis?.promptNodeInfo),
+      hasNegativePromptNode: Boolean(wf.analysis?.negativePromptNodeInfo),
       hasSecondPass: Boolean(spInfo?.hasSecondPass),
       secondPassSummary: spInfo?.summary || '',
     },
@@ -212,6 +219,7 @@ function applyLoadedWorkflow(
     presetName: analysis.presetName || title,
     rows: analysis.rows,
     prompt: analysis.prompt,
+    negativePrompt: analysis.negativePrompt ?? '',
     seed: analysis.seed >= 0 ? analysis.seed : store.state.draft.seed,
     skipSecondPass: store.state.draft.skipSecondPass ?? true,
     sweepTargetId: analysis.rows.find((r) => r.on)?.id || analysis.rows[0]?.id || '',
@@ -237,6 +245,7 @@ async function submitSingleRun(opts: {
   seed?: number;
   lockSeed?: boolean;
   prompt?: string;
+  negativePrompt?: string;
   sweepGroup?: string;
   sweepValue?: number;
   skipSecondPass?: boolean;
@@ -258,6 +267,7 @@ async function submitSingleRun(opts: {
   const presetName = opts.presetName ?? store.state.draft.presetName;
   const lockSeed = opts.lockSeed ?? store.state.draft.lockSeed;
   const prompt = opts.prompt ?? store.state.draft.prompt;
+  const negativePrompt = opts.negativePrompt ?? store.state.draft.negativePrompt ?? '';
   const reqSeed = typeof opts.seed === 'number' ? opts.seed : store.state.draft.seed;
 
   const skipSecondPass =
@@ -269,6 +279,7 @@ async function submitSingleRun(opts: {
     seed: reqSeed,
     lockSeed,
     prompt: wf.analysis.promptNodeInfo ? prompt : undefined,
+    negativePrompt: wf.analysis.negativePromptNodeInfo ? negativePrompt : undefined,
     availableLoras,
     skipSecondPass,
   });
@@ -298,6 +309,7 @@ async function submitSingleRun(opts: {
     seed: usedSeed,
     promptSnippet: (prompt || '').replace(/\s+/g, ' ').slice(0, 80),
     fullPrompt: prompt || '',
+    negativePrompt,
     comfyImage: null,
     localOutputPath: null,
     sweepGroup: opts.sweepGroup,
@@ -717,8 +729,11 @@ registerAppTool(
     splitLora: z.number().min(0.18).max(0.78).nullable().optional(),
     splitComp: z.number().min(0.18).max(0.78).nullable().optional(),
     splitRuns: z.number().min(0.18).max(0.82).nullable().optional(),
+    splitFlow: z.number().min(0.22).max(0.72).nullable().optional(),
     runsCols: z.number().int().min(3).max(6).nullable().optional(),
     galleryCols: z.number().int().min(3).max(6).nullable().optional(),
+    compareCollapsed: z.boolean().optional(),
+    galleryCollapsed: z.boolean().optional(),
   },
   async (args) => {
     const prevPort = store.state.webPort ?? 8788;
@@ -737,8 +752,11 @@ registerAppTool(
     if (args.splitLora !== undefined) store.state.splitLora = args.splitLora;
     if (args.splitComp !== undefined) store.state.splitComp = args.splitComp;
     if (args.splitRuns !== undefined) store.state.splitRuns = args.splitRuns;
+    if (args.splitFlow !== undefined) store.state.splitFlow = args.splitFlow;
     if (args.runsCols !== undefined) store.state.runsCols = args.runsCols;
     if (args.galleryCols !== undefined) store.state.galleryCols = args.galleryCols;
+    if (args.compareCollapsed !== undefined) store.state.compareCollapsed = args.compareCollapsed;
+    if (args.galleryCollapsed !== undefined) store.state.galleryCollapsed = args.galleryCollapsed;
     store.save();
     if (isLayoutOnly) {
       return okJson('ok', {
@@ -746,8 +764,11 @@ registerAppTool(
         splitLora: store.state.splitLora ?? null,
         splitComp: store.state.splitComp ?? null,
         splitRuns: store.state.splitRuns ?? null,
+        splitFlow: store.state.splitFlow ?? null,
         runsCols: store.state.runsCols ?? null,
         galleryCols: store.state.galleryCols ?? null,
+        compareCollapsed: Boolean(store.state.compareCollapsed),
+        galleryCollapsed: Boolean(store.state.galleryCollapsed),
         theme: store.state.theme || null,
       });
     }
@@ -954,6 +975,7 @@ registerAppTool(
     presetName: z.string(),
     rows: z.array(RowSchema),
     prompt: z.string(),
+    negativePrompt: z.string().optional(),
     seed: z.number().int(),
     lockSeed: z.boolean(),
     skipSecondPass: z.boolean().optional(),
@@ -1781,6 +1803,12 @@ registerAppTool(
       externalTitle,
       externalGraph,
     });
+    const previs = queryPrevisPipeline({
+      workspaceDir: store.state.workspaceDir,
+      outputDir: store.state.outputDir,
+      previsStore,
+      promptId: activePromptId || undefined,
+    });
     return okJson('ok', {
       pipeline,
       run: run ? compactRun(run) : null,
@@ -1788,6 +1816,7 @@ registerAppTool(
       liveKey,
       flowOptions,
       hasLiveQueue: queueDetails.length > 0,
+      previs,
     });
   },
 );
@@ -1977,12 +2006,165 @@ registerAppTool(
       comfyUrl: store.state.comfyUrl,
       runs: store.state.runs,
       comfy,
+      hiddenPromptIds: new Set(store.state.hiddenGalleryPromptIds || []),
       date,
       search,
       page,
       pageSize,
     });
     return okJson('ok', res);
+  },
+);
+
+server.registerTool(
+  'report_previs_stage',
+  {
+    title: 'Report Pre-Visualization Stage',
+    description:
+      'Report a live prompt/3D composition pre-visualization milestone (spec, frustum, draft, gate, submit) so STRATA Studio can stream progress side-by-side with the ComfyUI workflow.',
+    inputSchema: {
+      sessionId: z.string().min(1),
+      title: z.string().optional(),
+      stage: z.enum(['spec', 'frustum', 'draft', 'gate', 'submit']),
+      status: z.enum(['pending', 'running', 'done', 'warn', 'error']),
+      summary: z.string().min(1),
+      details: z.array(z.string()).optional(),
+      warnings: z.array(z.string()).optional(),
+      images: z
+        .array(
+          z.object({
+            label: z.string(),
+            pass: z.string(),
+            path: z.string(),
+          }),
+        )
+        .optional(),
+      promptText: z.string().optional(),
+      promptId: z.string().optional(),
+      canvasWidth: z.number().int().positive().optional(),
+      canvasHeight: z.number().int().positive().optional(),
+      compositionSummary: z.string().optional(),
+      promptTrack: z.string().optional(),
+      workflowName: z.string().optional(),
+      palette: z.array(z.string()).optional(),
+      metaTags: z.array(z.string()).optional(),
+      bboxes: z
+        .array(
+          z.object({
+            label: z.string(),
+            name: z.string().optional(),
+            bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+            caption: z.string().optional(),
+          }),
+        )
+        .optional(),
+    },
+  },
+  async (args) => {
+    try {
+      const safeImages = args.images
+        ?.map((img) => {
+          const safe = resolveSafeImagePath(store.state.workspaceDir, store.state.outputDir, img.path);
+          return safe ? { ...img, path: safe.replace(/\\/g, '/') } : null;
+        })
+        .filter((x): x is { label: string; pass: string; path: string } => Boolean(x));
+      const session = previsStore.reportStage({
+        ...args,
+        images: safeImages,
+      });
+      return okJson(`Reported previs stage ${args.stage} (${args.status}) for ${session.id}`, {
+        ok: true,
+        session,
+      });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_get_previs_pipeline',
+  'Fetch merged live-reported and workspace (.tmp) prompt/3D composition pre-visualization sessions.',
+  {
+    promptId: z.string().optional(),
+    sessionId: z.string().optional(),
+    includeLatest: z.boolean().optional(),
+  },
+  async ({ promptId, sessionId, includeLatest }) => {
+    const res = queryPrevisPipeline({
+      workspaceDir: store.state.workspaceDir,
+      outputDir: store.state.outputDir,
+      previsStore,
+      promptId,
+      sessionId,
+      includeLatest,
+    });
+    return okJson('ok', res);
+  },
+);
+
+registerAppTool(
+  'app_read_clipboard',
+  'Read plain text from the OS clipboard (used as fallback when MCP App iframe blocks navigator.clipboard.readText).',
+  {},
+  async () => {
+    try {
+      const text = await readClipboardTextNative();
+      return okJson('ok', { text });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_delete_gallery_item',
+  'Delete a gallery image (sending local files inside outputDir to the OS Recycle Bin) and hide/remove its ComfyUI history record.',
+  {
+    id: z.string().min(1),
+    localPath: z.string().optional(),
+    promptId: z.string().optional(),
+  },
+  async ({ localPath, promptId }) => {
+    try {
+      let deletedFile = false;
+      let recycled = false;
+      if (localPath && localPath.trim()) {
+        const outRoot = path.resolve(store.state.outputDir);
+        const target = path.resolve(localPath.trim());
+        const normRoot = process.platform === 'win32' ? outRoot.toLowerCase() : outRoot;
+        const normTarget = process.platform === 'win32' ? target.toLowerCase() : target;
+        const insideOut = normTarget.startsWith(normRoot + path.sep);
+        const ext = path.extname(target).toLowerCase();
+        const allowedExt = ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp';
+        if (!insideOut || !allowedExt) {
+          return errResult('仅允许删除输出目录 (outputDir) 内的图片文件');
+        }
+        if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+          const delRes = await trashOrDeleteFileNative(target);
+          deletedFile = delRes.deleted;
+          recycled = delRes.recycled;
+          for (const r of store.state.runs) {
+            if (r.localOutputPath && path.resolve(r.localOutputPath).toLowerCase() === target.toLowerCase()) {
+              r.localOutputPath = null;
+            }
+          }
+          store.save();
+        }
+      }
+      if (promptId && promptId.trim()) {
+        const pid = promptId.trim();
+        await comfy.deleteHistoryItem(store.state.comfyUrl, pid).catch(() => false);
+        const cur = store.state.hiddenGalleryPromptIds || [];
+        if (!cur.includes(pid)) {
+          store.state.hiddenGalleryPromptIds = [pid, ...cur].slice(0, 500);
+          store.save();
+        }
+      }
+      return okJson('ok', { deleted: true, deletedFile, recycled });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
   },
 );
 
