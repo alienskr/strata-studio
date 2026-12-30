@@ -3398,6 +3398,99 @@ body.is-resizing .stack-row {
   justify-content: flex-end;
 }
 
+/* Optional companion skill installer (prompt-craft) */
+.skill-settings-box {
+  border-top: 1px solid var(--ef-rule);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.skill-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  font-family: var(--ef-font-ui);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+  flex-shrink: 0;
+}
+.skill-status-pill.is-installed {
+  background: var(--ef-ink);
+  color: var(--ef-paper);
+}
+.skill-path-line {
+  font-family: var(--ef-font-ui);
+  font-size: 10px;
+  padding: 4px 7px;
+  background: var(--ef-paper);
+  border: 1px solid var(--ef-rule);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.skill-settings-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.previs-install-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  background: var(--ef-panel);
+  border: 1px solid var(--ef-ink);
+  border-left: 3px solid var(--ef-signal);
+}
+.previs-install-card.is-ready {
+  border-color: var(--ef-rule);
+  border-left: 3px solid var(--ef-ink);
+}
+.previs-install-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.previs-install-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ef-ink);
+}
+.previs-install-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ef-ink-2);
+}
+.previs-install-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.previs-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* In-page server directory browser */
 .dir-path-bar {
   display: flex;

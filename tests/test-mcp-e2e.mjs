@@ -176,7 +176,7 @@ const serverPath = path.resolve('dist/server.mjs');
 const child = spawn(
   'node',
   [serverPath, '--data-dir', tmpData, '--workspace-dir', tmpWs, '--web-port', '0', '--no-comfy-ws', '--client-id', 'strata-test-e2e'],
-  { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, STRATA_DELETE_PERMANENT: '1' } },
+  { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, STRATA_DELETE_PERMANENT: '1', STRATA_TEST_HOME: tmpData } },
 );
 
 let stderr = '';
@@ -245,7 +245,7 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch', 'app_get_skill_status', 'app_install_skill']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
   const reportPrevisTool = toolsRes.tools.find((t) => t.name === 'report_previs_stage');
@@ -261,7 +261,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(!item.text.includes('--ef-topo-bg'), 'App HTML should not contain legacy --ef-topo-bg');
@@ -810,6 +810,31 @@ try {
   assert.ok(!delRunsBatch.isError);
   assert.equal(delRunsBatch.structuredContent.deletedCount, 1);
   console.log('PASS: gallery skippedSecondPass detection + batch delete (gallery atomic guard + runs)');
+
+  // 14c-6. prompt-craft companion skill status + dry-run installer + workspace detection
+  const skillBefore = await rpc('tools/call', { name: 'app_get_skill_status', arguments: {} });
+  assert.ok(!skillBefore.isError);
+  assert.equal(skillBefore.structuredContent.promptCraftSkill.installed, false, 'Isolated test home should report uninstalled');
+
+  const skillDry = await rpc('tools/call', {
+    name: 'app_install_skill',
+    arguments: { skillId: 'prompt-craft', scope: 'workspace', dryRun: true },
+  });
+  assert.ok(!skillDry.isError);
+  assert.equal(skillDry.structuredContent.ok, true);
+  assert.equal(skillDry.structuredContent.action, 'dry_run');
+  assert.ok(skillDry.structuredContent.targetDir.endsWith(path.join('.agents', 'skills', 'prompt-craft')));
+
+  const synthSkillDir = path.join(tmpWs, '.agents', 'skills', 'prompt-craft');
+  fs.mkdirSync(synthSkillDir, { recursive: true });
+  fs.writeFileSync(path.join(synthSkillDir, 'SKILL.md'), '---\nname: prompt-craft\n---\n# prompt-craft v11.0\n', 'utf-8');
+  const skillAfter = await rpc('tools/call', { name: 'app_get_skill_status', arguments: {} });
+  assert.ok(!skillAfter.isError);
+  assert.equal(skillAfter.structuredContent.promptCraftSkill.installed, true);
+  assert.equal(skillAfter.structuredContent.promptCraftSkill.scope, 'workspace');
+  assert.equal(skillAfter.structuredContent.promptCraftSkill.version, 'v11.0');
+  fs.rmSync(synthSkillDir, { recursive: true, force: true });
+  console.log('PASS: app_get_skill_status & app_install_skill (uninstalled -> dry-run -> workspace detected)');
 
   // 14d. app_list_gallery + date filter + direct PNG imagePath capture + traversal guard
   const galAll = await rpc('tools/call', { name: 'app_list_gallery', arguments: {} });

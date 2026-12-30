@@ -127,12 +127,29 @@ interface PrevisSessionDetail extends PrevisSessionSummary {
   bboxes?: PrevisBboxItem[];
   stages: PrevisStage[];
 }
+interface PromptCraftSkillStatus {
+  id: 'prompt-craft';
+  installed: boolean;
+  scope: 'global-gemini' | 'workspace' | 'global-agents' | 'global-claude' | null;
+  installedPath: string | null;
+  version: string | null;
+  hasGit: boolean;
+  repoUrl: string;
+  defaultTargets: {
+    globalGemini: string;
+    workspace: string;
+    globalAgents: string;
+  };
+}
+const PROMPT_CRAFT_REPO_URL = 'https://github.com/Luxvanyu/prompt-craft';
+
 interface PrevisQueryResult {
   matchedToRun: boolean;
   hasLivePrevis: boolean;
   totalSessions: number;
   sessions: PrevisSessionSummary[];
   activeSession: PrevisSessionDetail | null;
+  promptCraftSkill?: PromptCraftSkillStatus;
 }
 interface RunRecord {
   id: string;
@@ -580,6 +597,9 @@ const state = {
   previsData: null as PrevisQueryResult | null,
   previsUserOverride: null as 'open' | 'closed' | null,
   previsSelectedId: '',
+  promptCraftSkill: null as PromptCraftSkillStatus | null,
+  skillInstallScope: 'global-gemini' as 'global-gemini' | 'workspace',
+  skillInstalling: false,
   compSubTab: 'curated' as 'curated' | 'atlas',
   compLoaded: false,
   compositions: [] as CuratedComposition[],
@@ -1417,6 +1437,10 @@ function applySnapshot(data: any) {
   if (data.webStatus) {
     state.webStatus = { ...state.webStatus, ...data.webStatus };
     renderWebControls();
+  }
+  if (data.promptCraftSkill) {
+    state.promptCraftSkill = data.promptCraftSkill;
+    renderSkillSettings();
   }
   if (data.draft) state.draft = { ...state.draft, ...data.draft };
   if (Array.isArray(data.loras)) state.loras = data.loras;
@@ -4271,7 +4295,30 @@ function wireEvents() {
     $<HTMLInputElement>('set-out').value = state.outputDir;
     $<HTMLInputElement>('set-web-port').value = String(state.webStatus.configuredPort || 8788);
     renderWebControls();
+    renderSkillSettings();
+    void refreshSkillStatus();
     openDialog('dlg-settings');
+  });
+
+  $('skill-scope-group').addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('[data-skill-scope]') as HTMLButtonElement | null;
+    if (!btn) return;
+    const scope = btn.dataset.skillScope;
+    if (scope !== 'global-gemini' && scope !== 'workspace') return;
+    state.skillInstallScope = scope;
+    renderSkillSettings();
+    renderPrevisView();
+  });
+
+  $('btn-skill-copy-url').addEventListener('click', async () => {
+    const url = state.promptCraftSkill?.repoUrl || PROMPT_CRAFT_REPO_URL;
+    await copyTextToClipboard(url);
+    flashDone($('btn-skill-copy-url'));
+    showToast('已复制 prompt-craft 仓库地址');
+  });
+
+  $('btn-skill-install').addEventListener('click', () => {
+    void runInstallPromptCraft(state.skillInstallScope, $('btn-skill-install') as HTMLButtonElement);
   });
 
   $('btn-save-settings').addEventListener('click', async () => {
@@ -5030,6 +5077,31 @@ function wireEvents() {
   });
   $('flow-previs-body').addEventListener('click', async (e) => {
     const target = e.target as HTMLElement;
+    const skillScopeBtn = target.closest('[data-skill-scope]') as HTMLButtonElement | null;
+    if (skillScopeBtn) {
+      const scope = skillScopeBtn.dataset.skillScope;
+      if (scope === 'global-gemini' || scope === 'workspace') {
+        state.skillInstallScope = scope;
+        renderSkillSettings();
+        lastPrevisSig = '';
+        renderPrevisView();
+      }
+      return;
+    }
+    const skillActBtn = target.closest('[data-skill-act]') as HTMLButtonElement | null;
+    if (skillActBtn) {
+      const act = skillActBtn.dataset.skillAct;
+      if (act === 'install') {
+        void runInstallPromptCraft(state.skillInstallScope, skillActBtn);
+      } else if (act === 'copy-url') {
+        await copyTextToClipboard(state.promptCraftSkill?.repoUrl || PROMPT_CRAFT_REPO_URL);
+        flashDone(skillActBtn);
+        showToast('已复制 prompt-craft 仓库地址');
+      } else if (act === 'open-settings') {
+        ($('btn-settings') as HTMLButtonElement).click();
+      }
+      return;
+    }
     const imgCard = target.closest('[data-previs-img]') as HTMLElement | null;
     if (imgCard) {
       const imgPath = imgCard.dataset.previsImg || '';
@@ -5918,6 +5990,124 @@ const PREVIS_STATE_LABELS: Record<PrevisStage['status'], string> = {
 
 let lastPrevisSig = '';
 
+function skillScopeLabel(scope: PromptCraftSkillStatus['scope']): string {
+  if (scope === 'workspace') return '当前工作区';
+  if (scope === 'global-gemini') return '全局目录';
+  if (scope === 'global-agents') return '全局 ~/.agents';
+  if (scope === 'global-claude') return '全局 ~/.claude';
+  return '未安装';
+}
+
+function renderSkillSettings() {
+  const badge = document.getElementById('set-skill-badge');
+  const statusEl = document.getElementById('set-skill-status');
+  const pathEl = document.getElementById('set-skill-path');
+  const installBtn = document.getElementById('btn-skill-install') as HTMLButtonElement | null;
+  const sk = state.promptCraftSkill;
+
+  document.querySelectorAll('#skill-scope-group [data-skill-scope]').forEach((el) => {
+    const btn = el as HTMLButtonElement;
+    const active = btn.dataset.skillScope === state.skillInstallScope;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  if (badge) {
+    if (sk?.installed) {
+      badge.classList.add('is-installed');
+      badge.textContent = sk.version ? `已安装 · ${sk.version}` : '已安装';
+    } else {
+      badge.classList.remove('is-installed');
+      badge.textContent = '未安装';
+    }
+  }
+  if (statusEl) {
+    if (sk?.installed) {
+      statusEl.textContent = `已就绪（${skillScopeLabel(sk.scope)}）│ github.com/Luxvanyu/prompt-craft`;
+    } else {
+      statusEl.textContent = '未检测到 prompt-craft │ MIT 开源 · 一键下载即用';
+    }
+  }
+  if (pathEl) {
+    if (sk?.installed && sk.installedPath) {
+      pathEl.textContent = sk.installedPath;
+      pathEl.title = sk.installedPath;
+      pathEl.classList.remove('hidden');
+    } else {
+      pathEl.textContent = '';
+      pathEl.classList.add('hidden');
+    }
+  }
+  if (installBtn) {
+    installBtn.disabled = state.skillInstalling;
+    installBtn.classList.toggle('busy', state.skillInstalling);
+    if (state.skillInstalling) {
+      installBtn.textContent = '正在下载安装…';
+    } else if (sk?.installed && sk.scope === state.skillInstallScope) {
+      installBtn.textContent = '检查更新';
+    } else if (sk?.installed) {
+      installBtn.textContent = '安装到此目录';
+    } else {
+      installBtn.textContent = '一键下载安装';
+    }
+  }
+}
+
+async function refreshSkillStatus() {
+  try {
+    const res = await callTool<{ promptCraftSkill: PromptCraftSkillStatus }>('app_get_skill_status', {});
+    if (res?.promptCraftSkill) {
+      state.promptCraftSkill = res.promptCraftSkill;
+      renderSkillSettings();
+      if (state.previsUserOverride === 'open' && !(state.previsData?.totalSessions || 0)) {
+        lastPrevisSig = '';
+        renderPrevisView();
+      }
+    }
+  } catch {
+    // non-fatal when backend hasn't restarted yet
+  }
+}
+
+async function runInstallPromptCraft(scope: 'global-gemini' | 'workspace', triggerBtn?: HTMLButtonElement | null) {
+  if (state.skillInstalling) return;
+  state.skillInstalling = true;
+  renderSkillSettings();
+  lastPrevisSig = '';
+  renderPrevisView();
+  try {
+    const res = await callTool<{
+      ok: boolean;
+      action: 'installed' | 'updated' | 'dry_run';
+      method: 'git' | 'zip' | 'dry_run';
+      targetDir: string;
+      version: string | null;
+      status: PromptCraftSkillStatus;
+    }>('app_install_skill', { skillId: 'prompt-craft', scope });
+    if (res?.status) {
+      state.promptCraftSkill = res.status;
+    }
+    state.skillInstalling = false;
+    renderSkillSettings();
+    lastPrevisSig = '';
+    renderPrevisView();
+    if (triggerBtn) flashDone(triggerBtn);
+    const ver = res?.version ? ` ${res.version}` : '';
+    const verb = res?.action === 'updated' ? '已更新' : '已安装';
+    showToast(`${verb} prompt-craft${ver}（${res?.method === 'git' ? 'Git' : 'ZIP'}），新开对话即可调用 /prompt-craft`);
+  } catch (err: any) {
+    state.skillInstalling = false;
+    renderSkillSettings();
+    lastPrevisSig = '';
+    renderPrevisView();
+    const rawMsg = String(err?.message || '');
+    const friendlyMsg = /Unknown tool|not found/i.test(rawMsg)
+      ? '后台服务还是旧版，请在 Plugins 页重新启用 STRATA Studio（或重启 Antigravity）后再点安装'
+      : (rawMsg || '安装 prompt-craft 失败，可复制仓库地址手动安装');
+    showToast(friendlyMsg);
+  }
+}
+
 async function loadPrevisSession(sessionId?: string) {
   try {
     const res = await callTool<PrevisQueryResult>('app_get_previs_pipeline', {
@@ -5925,6 +6115,10 @@ async function loadPrevisSession(sessionId?: string) {
       includeLatest: !sessionId,
     });
     state.previsData = res;
+    if (res.promptCraftSkill) {
+      state.promptCraftSkill = res.promptCraftSkill;
+      renderSkillSettings();
+    }
     if (res.activeSession) state.previsSelectedId = res.activeSession.id;
     renderPrevisView();
     requestAnimationFrame(applySplitWidths);
@@ -5939,17 +6133,18 @@ function renderPrevisView() {
   const handle = document.getElementById('split-flow');
   const toggleBtn = document.getElementById('btn-toggle-previs');
   const body = document.getElementById('flow-previs-body');
+  const ddEl = document.getElementById('dd-previs-session');
   if (!split || !pane || !handle || !toggleBtn || !body) return;
 
   const data = state.previsData;
   const total = data?.totalSessions || 0;
-  toggleBtn.classList.toggle('hidden', total === 0);
+  toggleBtn.classList.remove('hidden');
 
   const autoShow = Boolean(data && (data.matchedToRun || data.hasLivePrevis));
   const hasSession = Boolean(data?.activeSession);
   const shouldShow =
     state.previsUserOverride === 'open'
-      ? total > 0
+      ? true
       : state.previsUserOverride === 'closed'
         ? false
         : autoShow && hasSession;
@@ -5966,8 +6161,9 @@ function renderPrevisView() {
   }
 
   requestAnimationFrame(applySplitWidths);
+  if (ddEl) ddEl.classList.toggle('hidden', total === 0);
 
-  if (data && ddPrevisSession) {
+  if (data && ddPrevisSession && total > 0) {
     const opts: DropdownOption[] = data.sessions.map((s) => ({
       value: s.id,
       label: s.title,
@@ -5979,8 +6175,48 @@ function renderPrevisView() {
 
   const session = data?.activeSession;
   if (!session) {
-    lastPrevisSig = '';
-    body.innerHTML = `<div class="runs-empty">暂无可显示的提示词 / 构图预演记录。</div>`;
+    const sk = state.promptCraftSkill;
+    const sig = `empty|${sk?.installed ? 1 : 0}|${sk?.scope || ''}|${sk?.version || ''}|${state.skillInstallScope}|${state.skillInstalling ? 1 : 0}`;
+    if (sig === lastPrevisSig && body.children.length > 0) return;
+    lastPrevisSig = sig;
+    if (!sk?.installed) {
+      const btnText = state.skillInstalling ? '正在下载安装…' : '一键下载安装 prompt-craft';
+      body.innerHTML = `<div class="previs-install-card">
+        <div class="previs-install-head">
+          <div>
+            <div class="eyebrow">// COMPANION SKILL</div>
+            <h3 class="previs-install-title">启用构图预演 · 安装 prompt-craft</h3>
+          </div>
+          <span class="skill-status-pill">未安装</span>
+        </div>
+        <p class="previs-install-desc">构图预演监视（3D 视锥 / 深度线稿 / 2D Spatial 框图 / 门禁校验）配合开源技能 <strong>prompt-craft</strong>（MIT）自动生成。可一键从 GitHub 下载安装（优先 Git，无 Git 自动切换 ZIP 压缩包）。</p>
+        <div class="filter-chip-row" role="group" aria-label="技能安装位置">
+          <button class="ef-chip${state.skillInstallScope === 'global-gemini' ? ' active' : ''}" data-skill-scope="global-gemini" type="button">全局目录（推荐）</button>
+          <button class="ef-chip${state.skillInstallScope === 'workspace' ? ' active' : ''}" data-skill-scope="workspace" type="button">当前工作区</button>
+        </div>
+        <div class="previs-install-actions">
+          <button class="ef-btn go${state.skillInstalling ? ' busy' : ''}" data-skill-act="install" type="button"${state.skillInstalling ? ' disabled' : ''}>${btnText}</button>
+          <button class="ef-btn" data-skill-act="copy-url" type="button">复制仓库地址</button>
+        </div>
+      </div>`;
+    } else {
+      body.innerHTML = `<div class="previs-install-card is-ready">
+        <div class="previs-install-head">
+          <div>
+            <div class="eyebrow">// COMPANION SKILL</div>
+            <h3 class="previs-install-title">prompt-craft 已就绪</h3>
+          </div>
+          <span class="skill-status-pill is-installed">${esc(sk.version || '已安装')}</span>
+        </div>
+        <p class="previs-install-desc">当前暂无预演记录。在对话中调用 <strong>/prompt-craft</strong> 进行 3D 视锥或 2D 构图预演后，各阶段预览图与提示词将自动同步到这里。</p>
+        <div class="previs-install-meta">
+          <span class="pb-tag">${esc(skillScopeLabel(sk.scope))}</span>
+        </div>
+        <div class="previs-install-actions">
+          <button class="ef-btn" data-skill-act="open-settings" type="button">在设置中管理 / 更新</button>
+        </div>
+      </div>`;
+    }
     return;
   }
 

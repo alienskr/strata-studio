@@ -338,7 +338,7 @@
               <button class="ef-chip" data-ffilter="images" type="button">仅有图节点</button>
               <button class="ef-chip" data-ffilter="all" type="button">全部节点</button>
             </div>
-            <button id="btn-toggle-previs" class="ef-chip hidden" type="button" aria-pressed="false" title="展开或收起提示词与构图预演监视面板">预演监视</button>
+            <button id="btn-toggle-previs" class="ef-chip" type="button" aria-pressed="false" title="展开或收起提示词与构图预演监视面板（可在此一键安装 prompt-craft 技能）">预演监视</button>
             <span id="flow-ws-tag" class="flow-ws-tag">WS 待命</span>
           </div>
           <div class="flow-progress-strip">
@@ -557,6 +557,27 @@
             <button id="btn-web-launch" class="ef-btn go" type="button">打开浏览器</button>
           </div>
         </div>
+      </div>
+      <div class="skill-settings-box">
+        <div class="section-head tight">
+          <div>
+            <div class="eyebrow">// PRE-VIS SKILL · PROMPT-CRAFT</div>
+            <div id="set-skill-status" class="fields">状态检查中…</div>
+          </div>
+          <span id="set-skill-badge" class="skill-status-pill">未安装</span>
+        </div>
+        <div id="set-skill-path" class="fields skill-path-line hidden"></div>
+        <div class="skill-settings-row">
+          <div id="skill-scope-group" class="filter-chip-row" role="group" aria-label="技能安装位置">
+            <button class="ef-chip active" data-skill-scope="global-gemini" type="button" title="安装到 ~/.gemini/config/skills/prompt-craft（所有工作区生效）">全局目录（推荐）</button>
+            <button class="ef-chip" data-skill-scope="workspace" type="button" title="安装到当前工作区 .agents/skills/prompt-craft">当前工作区</button>
+          </div>
+          <div class="skill-settings-btns">
+            <button id="btn-skill-copy-url" class="ef-btn" type="button" title="复制 prompt-craft GitHub 仓库地址">复制仓库</button>
+            <button id="btn-skill-install" class="ef-btn go" type="button">一键下载安装</button>
+          </div>
+        </div>
+        <p class="hint">构图预演监视（3D 视锥 / 深度线稿 / 2D 框图 / 门禁校验）配合开源技能 prompt-craft（MIT）使用；安装完成后新开对话即可调用 /prompt-craft。</p>
       </div>
       <div class="settings-actions">
         <button id="btn-save-settings" class="ef-btn go" type="button">保存并测试连接</button>

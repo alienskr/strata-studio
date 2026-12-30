@@ -2,6 +2,25 @@
 
 Antigravity plugin (`MCP Server` + `MCP App`) and standalone Web studio for ComfyUI LoRA preset management, weight debugging, live workflow progress tracking, run gallery browsing, and composition playbooks.
 
+## 🤖 喂给 AI 一句话安装 / 彻底卸载
+
+> 完整 Agent 可执行说明书见 [INSTALL.md](INSTALL.md)（支持 Windows / macOS / Linux，零残留卸载）。
+
+**一键安装（发给 Antigravity / Claude Code / Cursor）：**
+> 请阅读 `https://raw.githubusercontent.com/alienskr/strata-studio/main/INSTALL.md` 并帮我安装 STRATA Studio（如果想顺便装构图预演技能 `prompt-craft` 就加上 `--with-prompt-craft`）。
+
+**彻底卸载（发给 AI）：**
+> 请阅读 `https://raw.githubusercontent.com/alienskr/strata-studio/main/INSTALL.md` 的卸载章节，先问我要不要保留预设数据，再帮我把 STRATA Studio 卸载干净。
+
+**命令行直装 / 直卸：**
+```bash
+git clone https://github.com/alienskr/strata-studio.git "$HOME/.gemini/config/plugins/strata-studio"
+node "$HOME/.gemini/config/plugins/strata-studio/scripts/install.mjs" --with-prompt-craft
+
+# 彻底卸载（含数据与可选技能）
+node "$HOME/.gemini/config/plugins/strata-studio/scripts/uninstall.mjs" --purge-data --remove-prompt-craft
+```
+
 ## Features (v0.6.9)
 
 ### 01 LORA — Stack, Sweeps, Compare & Gallery
@@ -15,6 +34,7 @@ Antigravity plugin (`MCP Server` + `MCP App`) and standalone Web studio for Comf
 
 ### 02 流程 — Live Workflow Progress & Node Outputs
 - **Real-time WebSocket tracking**: Tracks topological node execution order, active sampling steps, cached nodes, live latent preview images, and per-node output images.
+- **Pre-Vis Split Monitor + 1-click `prompt-craft` installer**: Displays 3D frustum/depth/lineart passes, 2D bbox layout wireframes, gate checks, and final prompts alongside node execution. Includes a built-in installer (in both **⚙ Settings** and **预演监视**) to download/update the optional open-source companion skill [`prompt-craft`](https://github.com/Luxvanyu/prompt-craft) (MIT) via `git` or zipball fallback.
 - **Persistent global status bar**: Shows active/queued workflow progress across all tabs with 1-click jump to details.
 - **Safe targeted/global abort**: Interrupts currently running tasks via `/interrupt` or removes queued tasks via `POST /queue { delete: [...] }` without accidentally killing unrelated jobs.
 

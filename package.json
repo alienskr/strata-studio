@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node tests/test-workflow.mjs && node tests/test-mcp-e2e.mjs",
-    "web": "node dist/server.mjs --web-only --web-port 8788"
+    "test": "node tests/test-workflow.mjs && node tests/test-mcp-e2e.mjs && node tests/test-lifecycle.mjs",
+    "web": "node dist/server.mjs --web-only --web-port 8788",
+    "install:plugin": "node scripts/install.mjs",
+    "uninstall:plugin": "node scripts/uninstall.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.20.0",

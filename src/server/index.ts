@@ -10,6 +10,7 @@ import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
 import { extractPngPromptGraph, listGallery } from './gallery.js';
 import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative, trashOrDeleteFilesBatchNative } from './image-actions.js';
 import { PrevisStore, queryPrevisPipeline } from './previs.js';
+import { getPromptCraftStatus, installPromptCraftSkill } from './skill-installer.js';
 import { ThumbCache } from './thumbs.js';
 import { startWebServer, type AppToolEntry, type StartedWebServer } from './web-server.js';
 import { ensureDir, resolveDataDir, StateStore, type CustomCompositionPlaybook, type LoraRow, type RunRecord } from './state.js';
@@ -185,6 +186,7 @@ function compactSnapshot(includeWorkflows = true) {
     draft: store.state.draft,
     runs: store.state.runs.slice().reverse().map(compactRun),
     workflows: includeWorkflows ? scanWorkspaceWorkflows(store.state.workspaceDir) : undefined,
+    promptCraftSkill: getPromptCraftStatus(store.state.workspaceDir),
   };
 }
 
@@ -2154,7 +2156,49 @@ registerAppTool(
       sessionId,
       includeLatest,
     });
-    return okJson('ok', res);
+    return okJson('ok', {
+      ...res,
+      promptCraftSkill: getPromptCraftStatus(store.state.workspaceDir),
+    });
+  },
+);
+
+registerAppTool(
+  'app_get_skill_status',
+  'Check whether the optional companion skill prompt-craft is installed (workspace or global skill directories).',
+  {},
+  async () => {
+    return okJson('ok', {
+      promptCraftSkill: getPromptCraftStatus(store.state.workspaceDir),
+    });
+  },
+);
+
+registerAppTool(
+  'app_install_skill',
+  'Download and install (or update) the open-source companion skill prompt-craft from GitHub (git clone/pull with zipball fallback).',
+  {
+    skillId: z.literal('prompt-craft').optional(),
+    scope: z.enum(['global-gemini', 'workspace', 'global-agents']).optional(),
+    dryRun: z.boolean().optional(),
+  },
+  async ({ scope, dryRun }) => {
+    try {
+      const res = await installPromptCraftSkill({
+        workspaceDir: store.state.workspaceDir,
+        scope: scope || 'global-gemini',
+        dryRun: Boolean(dryRun),
+      });
+      const verb =
+        res.action === 'dry_run'
+          ? 'dry-run'
+          : res.action === 'updated'
+            ? '已更新'
+            : '已安装';
+      return okJson(`${verb} prompt-craft (${res.method}) -> ${res.targetDir}`, res);
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
   },
 );
 
