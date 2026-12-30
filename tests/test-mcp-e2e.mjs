@@ -57,6 +57,8 @@ function makeSyntheticPng({ width = 800, height = 600, promptJson = null } = {})
   return Buffer.concat(chunks);
 }
 
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8')).version;
+
 const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-e2e-data-'));
 const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-e2e-ws-'));
 
@@ -245,7 +247,7 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch', 'app_get_skill_status', 'app_install_skill']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch', 'app_get_skill_status', 'app_install_skill', 'app_check_plugin_update', 'app_update_plugin']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
   const reportPrevisTool = toolsRes.tools.find((t) => t.name === 'report_previs_stage');
@@ -261,7 +263,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', 'SETTINGS · v0.6.9']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', `SETTINGS · v${PKG_VERSION}`, 'brand-version', 'btn-update', 'update-dot', 'dlg-update', 'btn-upd-check', 'btn-upd-run', 'update-settings-box', `v${PKG_VERSION}`]) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(!item.text.includes('--ef-topo-bg'), 'App HTML should not contain legacy --ef-topo-bg');
@@ -299,6 +301,7 @@ try {
   assert.ok(!bootRes.isError);
   assert.ok(bootRes.structuredContent.presetLibrary.presets.length >= 1);
   assert.ok(bootRes.structuredContent.workflows.length >= 3);
+  assert.equal(bootRes.structuredContent.version, PKG_VERSION, 'app_bootstrap version must match package.json');
   assert.match(bootRes.structuredContent.diskBuildId || '', /^[a-f0-9]{8}$/, 'diskBuildId must be an 8-char hex string');
   console.log(`PASS: app_bootstrap (${bootRes.structuredContent.workflows.length} workspace workflows)`);
 
@@ -544,7 +547,7 @@ try {
   const healthJson = await healthHttp.json();
   assert.equal(healthJson.ok, true);
   assert.equal(healthJson.mode, 'web');
-  assert.equal(healthJson.version, '0.6.9');
+  assert.equal(healthJson.version, PKG_VERSION);
 
   const rootHttp = await fetch(`${webUrl}/`);
   assert.equal(rootHttp.status, 200);
@@ -835,6 +838,23 @@ try {
   assert.equal(skillAfter.structuredContent.promptCraftSkill.version, 'v11.0');
   fs.rmSync(synthSkillDir, { recursive: true, force: true });
   console.log('PASS: app_get_skill_status & app_install_skill (uninstalled -> dry-run -> workspace detected)');
+
+  // 14c-7. Plugin update check (skipNetwork) & dry-run updater
+  const updCheck = await rpc('tools/call', {
+    name: 'app_check_plugin_update',
+    arguments: { skipNetwork: true },
+  });
+  assert.ok(!updCheck.isError);
+  assert.equal(updCheck.structuredContent.ok, true);
+  assert.equal(updCheck.structuredContent.currentVersion, PKG_VERSION);
+  const updDry = await rpc('tools/call', {
+    name: 'app_update_plugin',
+    arguments: { dryRun: true },
+  });
+  assert.ok(!updDry.isError);
+  assert.equal(updDry.structuredContent.ok, true);
+  assert.equal(updDry.structuredContent.action, 'dry_run');
+  console.log(`PASS: app_check_plugin_update (v${PKG_VERSION}) & app_update_plugin dryRun`);
 
   // 14d. app_list_gallery + date filter + direct PNG imagePath capture + traversal guard
   const galAll = await rpc('tools/call', { name: 'app_list_gallery', arguments: {} });

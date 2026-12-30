@@ -149,12 +149,41 @@ body.ef {
 }
 .brand-mark { color: var(--ef-cmd-fg); flex-shrink: 0; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.05; }
+.brand-top-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .brand-top {
   font-family: var(--ef-font-ui);
   font-weight: 800;
   font-size: 14px;
   letter-spacing: 0.14em;
   font-stretch: 125%;
+}
+.brand-ver {
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid #4A4A4A;
+  background: #232323;
+  color: #BDBDBD;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms var(--ef-ease), color 140ms var(--ef-ease), border-color 140ms var(--ef-ease);
+}
+.brand-ver:is(:hover, :focus-visible) {
+  border-color: #EDEDED;
+  color: #EDEDED;
+}
+.brand-ver.has-update {
+  border-color: var(--ef-signal);
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
 }
 .brand-sub {
   font-family: var(--ef-font-ui);
@@ -249,6 +278,13 @@ body.ef {
 }
 .web-launch-btn.is-running .web-sq { background: var(--ef-signal); }
 .web-launch-btn:is(:hover, :focus-visible) .web-sq { background: var(--ef-on-signal); }
+.update-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--ef-signal);
+  flex-shrink: 0;
+}
+#btn-update:is(:hover, :focus-visible) .update-dot { background: var(--ef-on-signal); }
 
 /* Command bar mode switch */
 .mode-switch {
@@ -3526,6 +3562,83 @@ body.is-resizing .stack-row {
   flex-wrap: wrap;
 }
 
+/* Plugin version & self-update UI */
+.update-settings-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--ef-paper);
+  border: 1px solid var(--ef-rule);
+}
+.update-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.update-ver-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.update-ver-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--ef-paper);
+  border: 1px solid var(--ef-rule);
+  min-width: 0;
+}
+.update-ver-num {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ef-ink);
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+}
+.update-status-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--ef-paper);
+  border: 1px solid var(--ef-rule);
+  border-left: 3px solid var(--ef-ink-2);
+}
+.update-status-box.is-available {
+  border-left-color: var(--ef-signal);
+}
+.update-status-box.is-done {
+  border-left-color: var(--ef-ink);
+}
+.update-status-box.is-warn {
+  border-left-color: #E04F33;
+}
+.update-status-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.update-commit-msg {
+  font-family: var(--ef-font-ui);
+  font-size: 11px;
+  color: var(--ef-ink-2);
+  padding: 5px 8px;
+  background: var(--ef-panel);
+  border: 1px solid var(--ef-rule);
+  word-break: break-word;
+}
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* In-page server directory browser */
 .dir-path-bar {
   display: flex;
@@ -3654,6 +3767,9 @@ body.is-resizing .stack-row {
   }
   .cmd-bar {
     gap: 5px;
+  }
+  .brand-ver {
+    display: none;
   }
 }
 @media (max-width: 640px) {

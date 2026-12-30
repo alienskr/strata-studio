@@ -629,6 +629,30 @@ try {
     }
   }
 
+  // 13. plugin-updater semver comparison
+  {
+    const uMod = path.resolve('.tmp-test-updater.mjs');
+    await esbuild.build({
+      entryPoints: [path.resolve('src/server/plugin-updater.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: uMod,
+      logLevel: 'silent',
+    });
+    try {
+      const updater = await import(pathToFileURL(uMod).href + '?t=' + Date.now());
+      assert.equal(updater.compareSemver('0.7.0', '0.6.9'), 1);
+      assert.equal(updater.compareSemver('0.10.0', '0.9.9'), 1);
+      assert.equal(updater.compareSemver('v0.7.0', '0.7.0'), 0);
+      assert.equal(updater.compareSemver('0.7.0', '0.7.0-beta.1'), 1);
+      assert.equal(updater.compareSemver('0.6.9', '0.7.0'), -1);
+      console.log('PASS: plugin-updater compareSemver');
+    } finally {
+      if (fs.existsSync(uMod)) fs.unlinkSync(uMod);
+    }
+  }
+
   console.log('ALL WORKFLOW TESTS PASSED');
 } finally {
   if (fs.existsSync(tmpMod)) fs.unlinkSync(tmpMod);

@@ -10,6 +10,7 @@ import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
 import { extractPngPromptGraph, listGallery } from './gallery.js';
 import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative, trashOrDeleteFilesBatchNative } from './image-actions.js';
 import { PrevisStore, queryPrevisPipeline } from './previs.js';
+import { checkPluginUpdate, readInstalledVersion, runPluginUpdate } from './plugin-updater.js';
 import { getPromptCraftStatus, installPromptCraftSkill } from './skill-installer.js';
 import { ThumbCache } from './thumbs.js';
 import { startWebServer, type AppToolEntry, type StartedWebServer } from './web-server.js';
@@ -48,6 +49,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const RUNNING_VERSION = readInstalledVersion(PLUGIN_ROOT);
+const STARTUP_BUILD_ID = getDiskBuildId();
 
 function parseArg(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
@@ -158,6 +161,8 @@ function compactSnapshot(includeWorkflows = true) {
     wf.analysis?.secondPassInfo ||
     (wf.rawApi && wf.analysis ? detectSecondPass(wf.rawApi, wf.analysis.samplerIds) : null);
   return {
+    version: RUNNING_VERSION,
+    diskVersion: readInstalledVersion(PLUGIN_ROOT),
     diskBuildId: getDiskBuildId(),
     comfyUrl: store.state.comfyUrl,
     workspaceDir: store.state.workspaceDir,
@@ -449,7 +454,7 @@ async function pollSingleRun(runId: string): Promise<RunRecord> {
 
 const server = new McpServer({
   name: 'strata-studio',
-  version: '0.6.9',
+  version: RUNNING_VERSION,
 });
 
 function readAppHtml(): string {
@@ -2212,6 +2217,53 @@ registerAppTool(
 );
 
 registerAppTool(
+  'app_check_plugin_update',
+  'Check the installed STRATA Studio plugin version and compare against the latest GitHub main branch version/commit.',
+  {
+    force: z.boolean().optional(),
+    skipNetwork: z.boolean().optional(),
+  },
+  async ({ force, skipNetwork }) => {
+    try {
+      const res = await checkPluginUpdate({
+        pluginRoot: PLUGIN_ROOT,
+        runningVersion: RUNNING_VERSION,
+        runningBuildId: STARTUP_BUILD_ID,
+        force: Boolean(force),
+        skipNetwork: Boolean(skipNetwork),
+      });
+      return okJson('ok', res);
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_update_plugin',
+  'Update STRATA Studio from GitHub main branch (git pull --ff-only or zipball fallback), reinstall dependencies if changed, and rebuild dist/.',
+  {
+    dryRun: z.boolean().optional(),
+  },
+  async ({ dryRun }) => {
+    try {
+      const res = await runPluginUpdate({
+        pluginRoot: PLUGIN_ROOT,
+        runningVersion: RUNNING_VERSION,
+        dryRun: Boolean(dryRun),
+      });
+      const msg =
+        res.action === 'dry_run'
+          ? `dry-run (${res.method}) -> ${res.newVersion}`
+          : `已更新 STRATA Studio (${res.method}): v${res.previousVersion} -> v${res.newVersion}`;
+      return okJson(msg, res);
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
   'app_read_clipboard',
   'Read plain text from the OS clipboard (used as fallback when MCP App iframe blocks navigator.clipboard.readText).',
   {},
@@ -2421,7 +2473,7 @@ async function startEmbeddedWebServer(
     host: webHost,
     port: targetPort,
     pluginRoot: PLUGIN_ROOT,
-    version: '0.6.9',
+    version: RUNNING_VERSION,
     appTools: appToolRegistry,
     store,
     comfy,

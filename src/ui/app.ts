@@ -142,6 +142,32 @@ interface PromptCraftSkillStatus {
   };
 }
 const PROMPT_CRAFT_REPO_URL = 'https://github.com/Luxvanyu/prompt-craft';
+const STRATA_REPO_URL = 'https://github.com/alienskr/strata-studio';
+const APP_VERSION = String((window as any).__STRATA_VERSION__ || '0.7.0');
+
+interface PluginUpdateCheckResult {
+  ok: true;
+  repoUrl: string;
+  currentVersion: string;
+  diskVersion: string;
+  runningBuildId: string | null;
+  diskBuildId: string | null;
+  installMethod: 'git' | 'zip';
+  branch: string | null;
+  localCommit: string | null;
+  localFullCommit: string | null;
+  hasLocalChanges: boolean;
+  latestVersion: string | null;
+  remoteCommit: string | null;
+  remoteFullCommit: string | null;
+  remoteMessage: string | null;
+  remoteDate: string | null;
+  hasUpdate: boolean;
+  localAhead: boolean;
+  pendingRestart: boolean;
+  cached: boolean;
+  checkedAt: string;
+}
 
 interface PrevisQueryResult {
   matchedToRun: boolean;
@@ -600,6 +626,11 @@ const state = {
   promptCraftSkill: null as PromptCraftSkillStatus | null,
   skillInstallScope: 'global-gemini' as 'global-gemini' | 'workspace',
   skillInstalling: false,
+  version: APP_VERSION,
+  diskVersion: APP_VERSION,
+  pluginUpdate: null as PluginUpdateCheckResult | null,
+  pluginCheckingUpdate: false,
+  pluginUpdating: false,
   compSubTab: 'curated' as 'curated' | 'atlas',
   compLoaded: false,
   compositions: [] as CuratedComposition[],
@@ -837,7 +868,7 @@ const IS_WEB_MODE = Boolean((window as any).__STRATA_WEB__) || window.parent ===
 const IS_LOCAL_HOST =
   !IS_WEB_MODE || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
 
-const app = new App({ name: 'STRATA Studio', version: '0.6.9' }, {});
+const app = new App({ name: 'STRATA Studio', version: APP_VERSION }, {});
 
 function runImageUrl(runId: string): string {
   return `/api/image/run/${encodeURIComponent(runId)}`;
@@ -1320,21 +1351,23 @@ function renderAttachButtons() {
 
 function updateCapabilities() {
   const eyebrow = document.getElementById('settings-eyebrow');
+  const ver = state.version || APP_VERSION;
   if (IS_WEB_MODE) {
     canAttachToChat = false;
     $('btn-attach-ctx').classList.add('hidden');
     $('btn-ask-review').classList.add('hidden');
     $('btn-comp-ask').classList.add('hidden');
-    if (eyebrow) eyebrow.textContent = '// SETTINGS · v0.6.9 · WEB';
+    if (eyebrow) eyebrow.textContent = `// SETTINGS · v${ver} · WEB`;
   } else {
     const caps = app.getHostCapabilities() || {};
     canAttachToChat = Boolean(caps.updateModelContext);
     $('btn-attach-ctx').classList.toggle('hidden', !canAttachToChat);
     $('btn-ask-review').classList.toggle('hidden', !caps.message);
     $('btn-comp-ask').classList.toggle('hidden', !caps.message);
-    if (eyebrow) eyebrow.textContent = '// SETTINGS · v0.6.9 · MCP';
+    if (eyebrow) eyebrow.textContent = `// SETTINGS · v${ver} · MCP`;
   }
   renderWebControls();
+  renderUpdateUi();
   refreshAllAttachUi();
 }
 
@@ -1393,8 +1426,360 @@ async function syncAllAttachedContext() {
   renderAttachedBar();
 }
 
+function renderUpdateUi() {
+  const ver = state.version || APP_VERSION;
+  const upd = state.pluginUpdate;
+  const hasUpdate = Boolean(upd?.hasUpdate);
+  const pendingRestart = Boolean(upd?.pendingRestart);
+  const eyebrow = document.getElementById('settings-eyebrow');
+  if (eyebrow) {
+    eyebrow.textContent = `// SETTINGS · v${ver} · ${IS_WEB_MODE ? 'WEB' : 'MCP'}`;
+  }
+
+  const brandVer = document.getElementById('brand-version');
+  if (brandVer) {
+    brandVer.textContent = `v${ver}`;
+    brandVer.classList.toggle('has-update', hasUpdate || pendingRestart);
+    brandVer.title = pendingRestart
+      ? `已更新到 v${upd?.diskVersion || ver}，点击重启或刷新生效`
+      : hasUpdate
+        ? `发现新版本 ${upd?.latestVersion ? `v${upd.latestVersion}` : (upd?.remoteCommit || '')}（点击查看并更新）`
+        : `当前版本 v${ver}（点击检查更新）`;
+  }
+
+  const dot = document.getElementById('update-dot');
+  if (dot) dot.classList.toggle('hidden', !hasUpdate && !pendingRestart);
+
+  const topUpdBtn = document.getElementById('btn-update');
+  if (topUpdBtn) {
+    topUpdBtn.title = pendingRestart
+      ? '新版已构建完成，点击重启 / 刷新生效'
+      : hasUpdate
+        ? `发现 STRATA Studio 新版本 ${upd?.latestVersion ? `v${upd.latestVersion}` : ''}，点击更新`
+        : `当前版本 v${ver}，点击检查更新`;
+  }
+
+  const setSummary = document.getElementById('set-version-summary');
+  if (setSummary) {
+    const commitPart = upd?.localCommit ? ` · ${upd.localCommit}` : '';
+    const methodPart = upd?.installMethod ? ` · ${upd.installMethod.toUpperCase()}` : '';
+    setSummary.textContent = `当前版本 v${ver}${commitPart}${methodPart}`;
+  }
+  const setBadge = document.getElementById('set-update-badge');
+  if (setBadge) {
+    if (pendingRestart) {
+      setBadge.textContent = '待重启生效';
+      setBadge.classList.remove('is-installed');
+    } else if (hasUpdate) {
+      setBadge.textContent = upd?.latestVersion ? `可更新 v${upd.latestVersion}` : '发现新提交';
+      setBadge.classList.remove('is-installed');
+    } else if (upd && !state.pluginCheckingUpdate) {
+      setBadge.textContent = upd.localAhead ? '本地超前' : '已是最新';
+      setBadge.classList.add('is-installed');
+    } else if (state.pluginCheckingUpdate) {
+      setBadge.textContent = '检查中';
+      setBadge.classList.remove('is-installed');
+    } else {
+      setBadge.textContent = '未检查';
+      setBadge.classList.remove('is-installed');
+    }
+  }
+
+  const localVerEl = document.getElementById('upd-local-ver');
+  const localMetaEl = document.getElementById('upd-local-meta');
+  const remoteVerEl = document.getElementById('upd-remote-ver');
+  const remoteMetaEl = document.getElementById('upd-remote-meta');
+  const statusBox = document.getElementById('upd-status-box');
+  const statusBadge = document.getElementById('upd-status-badge');
+  const statusText = document.getElementById('upd-status-text');
+  const commitMsgEl = document.getElementById('upd-commit-msg');
+  const checkBtn = document.getElementById('btn-upd-check') as HTMLButtonElement | null;
+  const runBtn = document.getElementById('btn-upd-run') as HTMLButtonElement | null;
+  const restartBtn = document.getElementById('btn-upd-restart') as HTMLButtonElement | null;
+
+  if (localVerEl) localVerEl.textContent = `v${ver}`;
+  if (localMetaEl) {
+    if (upd) {
+      const parts = [upd.installMethod.toUpperCase()];
+      if (upd.branch) parts.push(upd.branch);
+      if (upd.localCommit) parts.push(upd.localCommit);
+      if (upd.hasLocalChanges) parts.push('有未提交修改');
+      localMetaEl.textContent = parts.join(' · ');
+    } else {
+      localMetaEl.textContent = `运行中 · ${IS_WEB_MODE ? 'WEB' : 'MCP'}`;
+    }
+  }
+
+  if (remoteVerEl) {
+    if (state.pluginCheckingUpdate && !upd?.latestVersion && !upd?.remoteCommit) {
+      remoteVerEl.textContent = '检查中…';
+    } else if (upd?.latestVersion) {
+      remoteVerEl.textContent = `v${upd.latestVersion}`;
+    } else if (upd?.remoteCommit) {
+      remoteVerEl.textContent = upd.remoteCommit;
+    } else {
+      remoteVerEl.textContent = '未检查';
+    }
+  }
+  if (remoteMetaEl) {
+    const parts: string[] = [];
+    if (upd?.remoteCommit) parts.push(upd.remoteCommit);
+    if (upd?.remoteDate) {
+      const d = new Date(upd.remoteDate);
+      if (!Number.isNaN(d.getTime())) {
+        parts.push(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`);
+      }
+    }
+    remoteMetaEl.textContent = parts.length > 0 ? parts.join(' · ') : 'GitHub main 分支';
+  }
+
+  if (statusBox && statusBadge && statusText) {
+    statusBox.classList.remove('is-available', 'is-done', 'is-warn');
+    if (state.pluginUpdating) {
+      statusBadge.textContent = '更新中';
+      statusBadge.classList.remove('is-installed');
+      statusText.textContent = '正在拉取最新代码并重新构建 dist/，请勿关闭面板…';
+    } else if (pendingRestart) {
+      statusBox.classList.add('is-done');
+      statusBadge.textContent = '待重启生效';
+      statusBadge.classList.add('is-installed');
+      statusText.textContent = `磁盘已就绪（v${upd?.diskVersion || state.diskVersion}），重启后端或开关一次插件即可切换新版。`;
+    } else if (upd?.hasLocalChanges && upd.installMethod === 'git') {
+      statusBox.classList.add('is-warn');
+      statusBadge.textContent = '存在本地修改';
+      statusBadge.classList.remove('is-installed');
+      statusText.textContent = '检测到插件目录有未提交的本地修改，自动更新已锁定以防覆盖改动。';
+    } else if (hasUpdate) {
+      statusBox.classList.add('is-available');
+      statusBadge.textContent = '有可用更新';
+      statusBadge.classList.remove('is-installed');
+      statusText.textContent = upd?.latestVersion
+        ? `发现新版 v${upd.latestVersion}（当前 v${ver}），点击「立即更新」自动拉取并重建。`
+        : '检测到 GitHub main 分支有新提交，点击「立即更新」拉取并重建。';
+    } else if (upd?.localAhead) {
+      statusBox.classList.add('is-done');
+      statusBadge.textContent = '本地超前';
+      statusBadge.classList.add('is-installed');
+      statusText.textContent = '当前本地版本领先于 GitHub main 分支，无需更新。';
+    } else if (upd && (upd.latestVersion || upd.remoteCommit)) {
+      statusBox.classList.add('is-done');
+      statusBadge.textContent = '已是最新';
+      statusBadge.classList.add('is-installed');
+      statusText.textContent = '当前已与 GitHub main 分支保持同步。';
+    } else if (state.pluginCheckingUpdate) {
+      statusBadge.textContent = '检查中';
+      statusBadge.classList.remove('is-installed');
+      statusText.textContent = '正在连接 GitHub 获取最新版本与提交记录…';
+    } else {
+      statusBadge.textContent = '待检查';
+      statusBadge.classList.remove('is-installed');
+      statusText.textContent = '点击「检查更新」对比 GitHub 最新版本与提交。';
+    }
+  }
+
+  if (commitMsgEl) {
+    const msg = upd?.remoteMessage?.trim() || '';
+    commitMsgEl.classList.toggle('hidden', !msg);
+    commitMsgEl.textContent = msg ? `最新提交：${msg}` : '';
+  }
+
+  if (checkBtn) {
+    checkBtn.disabled = state.pluginCheckingUpdate || state.pluginUpdating;
+    checkBtn.textContent = state.pluginCheckingUpdate ? '检查中…' : '检查更新';
+  }
+  if (runBtn) {
+    const lockLocal = Boolean(upd?.installMethod === 'git' && upd.hasLocalChanges);
+    runBtn.classList.toggle('hidden', pendingRestart);
+    runBtn.disabled = state.pluginUpdating || state.pluginCheckingUpdate || lockLocal;
+    runBtn.textContent = state.pluginUpdating
+      ? '更新中…'
+      : (hasUpdate ? '立即更新' : '重新拉取并构建');
+  }
+  if (restartBtn) {
+    restartBtn.classList.toggle('hidden', !pendingRestart);
+  }
+}
+
+async function checkForPluginUpdate(force = true, silent = false): Promise<PluginUpdateCheckResult | null> {
+  if (state.pluginCheckingUpdate) return state.pluginUpdate;
+  state.pluginCheckingUpdate = true;
+  renderUpdateUi();
+  try {
+    const res = await callTool<PluginUpdateCheckResult>('app_check_plugin_update', { force });
+    if (res?.ok) {
+      state.pluginUpdate = res;
+      if (res.currentVersion) state.version = res.currentVersion;
+      if (res.diskVersion) state.diskVersion = res.diskVersion;
+      if (!silent) {
+        if (res.pendingRestart) {
+          showToast(`磁盘已更新至 v${res.diskVersion}，请点击「重启 / 刷新生效」`);
+        } else if (res.hasUpdate) {
+          showToast(
+            res.latestVersion
+              ? `发现 STRATA Studio 新版本 v${res.latestVersion}`
+              : '发现 STRATA Studio 新提交，可立即更新',
+          );
+        } else {
+          showToast(res.localAhead ? '当前本地版本领先于远端' : '当前已是最新版本');
+        }
+      }
+      return res;
+    }
+    return null;
+  } catch (err: any) {
+    if (!silent) {
+      const msg = String(err?.message || '');
+      if (/unknown tool|http 404/i.test(msg)) {
+        showToast('当前后端版本较旧，尚未加载更新检查接口，请在插件页开关一次 STRATA Studio');
+      } else {
+        showToast(msg || '检查更新失败');
+      }
+    }
+    return null;
+  } finally {
+    state.pluginCheckingUpdate = false;
+    renderUpdateUi();
+  }
+}
+
+function triggerServerRestartFlow(btn: HTMLButtonElement) {
+  return (async () => {
+    btn.disabled = true;
+    try {
+      const res = await callTool<{ ok: boolean; restarting: boolean; mode: string; snapshot?: any }>(
+        'app_restart_server',
+        {},
+      );
+      if (res.restarting) {
+        if (IS_WEB_MODE) {
+          showToast('正在重启 STRATA 服务…');
+          const startAt = Date.now();
+          const pollReady = async () => {
+            try {
+              const r = await fetch('/api/health', { cache: 'no-store' });
+              if (r.ok) {
+                window.location.reload();
+                return;
+              }
+            } catch {
+              // Still restarting
+            }
+            if (Date.now() - startAt < 12000) {
+              window.setTimeout(() => void pollReady(), 350);
+            } else {
+              btn.disabled = false;
+              showToast('重启耗时较长，请手动刷新页面');
+            }
+          };
+          window.setTimeout(() => void pollReady(), 400);
+          return;
+        }
+        showToast('已触发重启 STRATA 服务，请稍候关闭并重开面板');
+      } else {
+        if (res.snapshot) applySnapshot(res.snapshot);
+        void loadGallery(false);
+        void pollGlobalLiveStatus();
+        if (IS_WEB_MODE) {
+          showToast('已刷新连接，正在重载界面…');
+          window.setTimeout(() => window.location.reload(), 250);
+          return;
+        }
+        flashDone(btn);
+        showToast('已刷新后端连接与缓存；若更新了后端代码，请在插件页开关一次 STRATA Studio');
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (/unknown tool|http 404/i.test(msg)) {
+        showToast('当前后端版本较旧，尚未加载重启接口，请在插件页开关一次 STRATA Studio');
+      } else {
+        showToast(msg || '重启失败');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  })();
+}
+
+async function performPluginUpdate() {
+  if (state.pluginUpdating) return;
+  state.pluginUpdating = true;
+  renderUpdateUi();
+  try {
+    const res = await callTool<{
+      ok: boolean;
+      action: string;
+      method: 'git' | 'zip';
+      previousVersion: string;
+      newVersion: string;
+      newCommit: string | null;
+      newBuildId: string | null;
+      ranNpmInstall: boolean;
+      needsRestart: boolean;
+    }>('app_update_plugin', {});
+    state.diskVersion = res.newVersion || state.diskVersion;
+    if (state.pluginUpdate) {
+      state.pluginUpdate = {
+        ...state.pluginUpdate,
+        diskVersion: res.newVersion || state.pluginUpdate.diskVersion,
+        diskBuildId: res.newBuildId || state.pluginUpdate.diskBuildId,
+        localCommit: res.newCommit || state.pluginUpdate.localCommit,
+        hasUpdate: false,
+        pendingRestart: true,
+      };
+    } else {
+      state.pluginUpdate = {
+        ok: true,
+        repoUrl: STRATA_REPO_URL,
+        currentVersion: state.version,
+        diskVersion: res.newVersion || state.diskVersion,
+        runningBuildId: String((window as any).__STRATA_BUILD__ || '') || null,
+        diskBuildId: res.newBuildId || null,
+        installMethod: res.method,
+        branch: null,
+        localCommit: res.newCommit || null,
+        localFullCommit: null,
+        hasLocalChanges: false,
+        latestVersion: res.newVersion || null,
+        remoteCommit: res.newCommit || null,
+        remoteFullCommit: null,
+        remoteMessage: null,
+        remoteDate: null,
+        hasUpdate: false,
+        localAhead: false,
+        pendingRestart: true,
+        cached: false,
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    state.pluginUpdating = false;
+    renderUpdateUi();
+    if (IS_WEB_MODE) {
+      showToast('更新完成，正在自动重启并刷新页面…');
+      await triggerServerRestartFlow($<HTMLButtonElement>('btn-upd-restart'));
+      return;
+    }
+    showToast(`更新构建完成（v${res.newVersion}）！点击「重启 / 刷新生效」或在插件页开关一次 STRATA Studio 即可切换新版`);
+  } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (/unknown tool|http 404/i.test(msg)) {
+      showToast('当前后端版本较旧，尚未加载自动更新接口，请在插件页开关一次 STRATA Studio');
+    } else {
+      showToast(msg || '插件更新失败');
+    }
+  } finally {
+    state.pluginUpdating = false;
+    renderUpdateUi();
+  }
+}
+
 function applySnapshot(data: any) {
   if (!data) return;
+  if (typeof data.version === 'string' && data.version.trim()) {
+    state.version = data.version.trim().replace(/^v/i, '');
+  }
+  if (typeof data.diskVersion === 'string' && data.diskVersion.trim()) {
+    state.diskVersion = data.diskVersion.trim().replace(/^v/i, '');
+  }
   if (typeof data.comfyUrl === 'string') state.comfyUrl = data.comfyUrl;
   if (typeof data.workspaceDir === 'string') state.workspaceDir = data.workspaceDir;
   if (typeof data.outputDir === 'string') state.outputDir = data.outputDir;
@@ -1442,6 +1827,7 @@ function applySnapshot(data: any) {
     state.promptCraftSkill = data.promptCraftSkill;
     renderSkillSettings();
   }
+  renderUpdateUi();
   if (data.draft) state.draft = { ...state.draft, ...data.draft };
   if (Array.isArray(data.loras)) state.loras = data.loras;
   if (Array.isArray(data.workflows)) state.workflows = data.workflows;
@@ -4033,61 +4419,34 @@ function wireEvents() {
     void refreshFrontendAll(e.currentTarget as HTMLButtonElement);
   });
 
-  $('btn-restart').addEventListener('click', async () => {
-    const btn = $<HTMLButtonElement>('btn-restart');
-    btn.disabled = true;
-    try {
-      const res = await callTool<{ ok: boolean; restarting: boolean; mode: string; snapshot?: any }>(
-        'app_restart_server',
-        {},
-      );
-      if (res.restarting) {
-        if (IS_WEB_MODE) {
-          showToast('正在重启 STRATA 服务…');
-          const startAt = Date.now();
-          const pollReady = async () => {
-            try {
-              const r = await fetch('/api/health', { cache: 'no-store' });
-              if (r.ok) {
-                window.location.reload();
-                return;
-              }
-            } catch {
-              // Still restarting
-            }
-            if (Date.now() - startAt < 12000) {
-              window.setTimeout(() => void pollReady(), 350);
-            } else {
-              btn.disabled = false;
-              showToast('重启耗时较长，请手动刷新页面');
-            }
-          };
-          window.setTimeout(() => void pollReady(), 400);
-          return;
-        }
-        showToast('已触发重启 STRATA 服务，请稍候关闭并重开面板');
-      } else {
-        if (res.snapshot) applySnapshot(res.snapshot);
-        void loadGallery(false);
-        void pollGlobalLiveStatus();
-        if (IS_WEB_MODE) {
-          showToast('已刷新连接，正在重载界面…');
-          window.setTimeout(() => window.location.reload(), 250);
-          return;
-        }
-        flashDone(btn);
-        showToast('已刷新后端连接与缓存；若更新了后端代码，请在插件页开关一次 STRATA Studio');
-      }
-    } catch (err: any) {
-      const msg = String(err?.message || '');
-      if (/unknown tool|http 404/i.test(msg)) {
-        showToast('当前后端版本较旧，尚未加载重启接口，请在插件页开关一次 STRATA Studio');
-      } else {
-        showToast(msg || '重启失败');
-      }
-    } finally {
-      btn.disabled = false;
-    }
+  $('btn-restart').addEventListener('click', () => {
+    void triggerServerRestartFlow($<HTMLButtonElement>('btn-restart'));
+  });
+
+  const openUpdateDialog = () => {
+    const settingsDlg = document.getElementById('dlg-settings') as HTMLDialogElement | null;
+    if (settingsDlg?.open) closeDialog('dlg-settings');
+    renderUpdateUi();
+    openDialog('dlg-update');
+    void checkForPluginUpdate(true, false);
+  };
+  $('btn-update').addEventListener('click', openUpdateDialog);
+  $('brand-version').addEventListener('click', openUpdateDialog);
+  $('btn-set-open-update').addEventListener('click', openUpdateDialog);
+  $('btn-upd-check').addEventListener('click', () => {
+    void checkForPluginUpdate(true, false);
+  });
+  $('btn-upd-run').addEventListener('click', () => {
+    void performPluginUpdate();
+  });
+  $('btn-upd-restart').addEventListener('click', () => {
+    void triggerServerRestartFlow($<HTMLButtonElement>('btn-upd-restart'));
+  });
+  $('btn-upd-copy-repo').addEventListener('click', async () => {
+    const url = state.pluginUpdate?.repoUrl || STRATA_REPO_URL;
+    await copyTextToClipboard(url);
+    flashDone($('btn-upd-copy-repo'));
+    showToast('已复制 STRATA Studio 仓库地址');
   });
 
   $('btn-attach-wf').addEventListener('click', async () => {
@@ -7147,6 +7506,7 @@ async function bootstrap() {
     renderGlobalRunBar();
     void loadGallery(true);
     void pollGlobalLiveStatus();
+    window.setTimeout(() => void checkForPluginUpdate(false, true), 1800);
   } catch (err: any) {
     showToast(err?.message || '初始化失败');
     scheduleGlobalLivePoll();

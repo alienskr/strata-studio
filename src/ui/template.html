@@ -19,7 +19,10 @@
         <rect x="6" y="21" width="10" height="2" fill="#EDEDED"/>
       </svg>
       <div class="brand-text">
-        <span class="brand-top">STRATA</span>
+        <div class="brand-top-row">
+          <span class="brand-top">STRATA</span>
+          <button id="brand-version" class="brand-ver mono" type="button" title="当前版本 v__APP_VERSION__（点击检查更新）">v__APP_VERSION__</button>
+        </div>
         <span class="brand-sub">LORA STUDIO</span>
       </div>
     </div>
@@ -39,6 +42,7 @@
 
     <button id="btn-web-open" class="cmd-btn web-launch-btn hidden" type="button" title="启动并在浏览器打开 STRATA Web 端"><span class="web-sq" aria-hidden="true"></span>Web端</button>
     <button id="btn-source" class="cmd-btn" type="button" title="捕获最近跑图或载入工作流">工作流</button>
+    <button id="btn-update" class="cmd-btn cmd-icon-text" type="button" title="检查并更新 STRATA Studio 插件" aria-label="更新插件"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><path d="M7 9.8V2.4M4 5.4L7 2.4L10 5.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/><path d="M2.2 11.8H11.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg><span class="cmd-btn-label">更新</span><span id="update-dot" class="update-dot hidden" aria-hidden="true"></span></button>
     <button id="btn-refresh" class="cmd-btn cmd-icon-text" type="button" title="刷新前端界面与全部缓存数据（Web 端重载页面）" aria-label="刷新前端"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><polyline points="11.5,5.5 11.5,2.5 8.5,2.5" stroke="currentColor" stroke-width="1.6"/><path d="M11.3,3 L9.4,4.9 A4.2,4.2 0 1,0 11.1,8.2" stroke="currentColor" stroke-width="1.6"/></svg><span class="cmd-btn-label">刷新</span></button>
     <button id="btn-restart" class="cmd-btn cmd-icon-text" type="button" title="重启后端服务 / 重连 ComfyUI" aria-label="重启后端服务"><svg class="ef-ico" viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true"><line x1="7" y1="1.8" x2="7" y2="6.8" stroke="currentColor" stroke-width="1.6"/><path d="M4.2,3.4 A4.5,4.5 0 1,0 9.8,3.4" stroke="currentColor" stroke-width="1.6"/></svg><span class="cmd-btn-label">重启</span></button>
     <button id="btn-theme" class="cmd-btn icon-only" type="button" title="切换明暗主题" aria-label="切换明暗主题">◐</button>
@@ -514,7 +518,7 @@
   <dialog id="dlg-settings" class="ef-dialog">
     <div class="dlg-head">
       <div>
-        <div id="settings-eyebrow" class="eyebrow">// SETTINGS · v0.6.9</div>
+        <div id="settings-eyebrow" class="eyebrow">// SETTINGS · v__APP_VERSION__</div>
         <h3 class="dlg-title">连接与目录设置</h3>
       </div>
       <button class="ef-btn icon-only" data-close="dlg-settings" type="button" aria-label="关闭">×</button>
@@ -579,8 +583,60 @@
         </div>
         <p class="hint">构图预演监视（3D 视锥 / 深度线稿 / 2D 框图 / 门禁校验）配合开源技能 prompt-craft（MIT）使用；安装完成后新开对话即可调用 /prompt-craft。</p>
       </div>
+      <div class="update-settings-box">
+        <div class="section-head tight">
+          <div>
+            <div class="eyebrow">// VERSION &amp; UPDATE</div>
+            <div id="set-version-summary" class="fields">当前版本 v__APP_VERSION__</div>
+          </div>
+          <span id="set-update-badge" class="skill-status-pill">未检查</span>
+        </div>
+        <div class="update-settings-row">
+          <span class="fields">自动从 GitHub main 分支拉取更新并重新构建 dist/（保留预设与数据）</span>
+          <button id="btn-set-open-update" class="ef-btn" type="button">检查 / 更新</button>
+        </div>
+      </div>
       <div class="settings-actions">
         <button id="btn-save-settings" class="ef-btn go" type="button">保存并测试连接</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Plugin Version & Self-Update Dialog -->
+  <dialog id="dlg-update" class="ef-dialog">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow">// PLUGIN UPDATE</div>
+        <h3 class="dlg-title">版本与插件更新</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-update" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="settings-form">
+      <div class="update-ver-grid">
+        <div class="update-ver-cell">
+          <span class="eyebrow">当前版本</span>
+          <span id="upd-local-ver" class="update-ver-num mono">v__APP_VERSION__</span>
+          <span id="upd-local-meta" class="fields">检测中…</span>
+        </div>
+        <div class="update-ver-cell">
+          <span class="eyebrow">云端最新</span>
+          <span id="upd-remote-ver" class="update-ver-num mono">未检查</span>
+          <span id="upd-remote-meta" class="fields">GitHub main 分支</span>
+        </div>
+      </div>
+      <div id="upd-status-box" class="update-status-box">
+        <div class="update-status-head">
+          <span id="upd-status-badge" class="skill-status-pill">待检查</span>
+          <span id="upd-status-text" class="fields">点击「检查更新」对比 GitHub 最新版本与提交</span>
+        </div>
+        <div id="upd-commit-msg" class="update-commit-msg hidden"></div>
+      </div>
+      <div class="settings-actions update-actions">
+        <button id="btn-upd-copy-repo" class="ef-btn" type="button" title="复制 STRATA Studio GitHub 仓库地址">复制仓库</button>
+        <div class="spacer"></div>
+        <button id="btn-upd-check" class="ef-btn" type="button">检查更新</button>
+        <button id="btn-upd-run" class="ef-btn go" type="button">立即更新</button>
+        <button id="btn-upd-restart" class="ef-btn go hidden" type="button">重启 / 刷新生效</button>
       </div>
     </div>
   </dialog>
@@ -754,6 +810,6 @@
   </dialog>
 
   <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
-  <script>window.__STRATA_BUILD__="__BUILD_ID__";/*__INLINE_JS__*/</script>
+  <script>window.__STRATA_VERSION__="__APP_VERSION__";window.__STRATA_BUILD__="__BUILD_ID__";/*__INLINE_JS__*/</script>
 </body>
 </html>

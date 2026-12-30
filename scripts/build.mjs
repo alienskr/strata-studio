@@ -8,6 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
+const appVersion = String(pkg.version || '0.0.0');
 
 fs.mkdirSync(DIST, { recursive: true });
 
@@ -80,6 +82,7 @@ const buildId = crypto
   .digest('hex')
   .slice(0, 8);
 const html = template
+  .replaceAll('__APP_VERSION__', appVersion)
   .replaceAll('__BUILD_ID__', buildId)
   .replace('/*__INLINE_CSS__*/', () => fullCss)
   .replace('/*__INLINE_JS__*/', () => safeJs);
