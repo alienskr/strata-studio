@@ -119,14 +119,17 @@
           <button id="btn-rand-seed" class="ef-btn" type="button" title="生成新随机种子">随机</button>
         </div>
 
-        <button id="btn-toggle-prompt" class="prompt-toggle" type="button" aria-expanded="false" aria-controls="prompt-body">
-          <span class="eyebrow">// PROMPT</span>
-          <span id="prompt-preview" class="prompt-preview">无提示词内容</span>
-          <span id="prompt-caret" class="caret">
-            <span id="prompt-caret-label">展开</span>
-            <span class="caret-glyph" aria-hidden="true">▾</span>
-          </span>
-        </button>
+        <div class="prompt-toggle-row">
+          <button id="btn-toggle-prompt" class="prompt-toggle" type="button" aria-expanded="false" aria-controls="prompt-body">
+            <span class="eyebrow">// PROMPT</span>
+            <span id="prompt-preview" class="prompt-preview">无提示词内容</span>
+            <span id="prompt-caret" class="caret">
+              <span id="prompt-caret-label">展开</span>
+              <span class="caret-glyph" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <button id="btn-prompt-copy-all" class="ef-btn prompt-mini-btn" type="button" title="一键复制正向与反向提示词">复制全部</button>
+        </div>
         <div id="prompt-body" class="ef-collapse" aria-hidden="true">
           <div class="ef-collapse-inner">
             <div class="prompt-body-pad">
@@ -134,6 +137,7 @@
                 <div class="prompt-field-head">
                   <span class="eyebrow">// POSITIVE · 正向提示词</span>
                   <div class="prompt-field-actions">
+                    <button id="btn-pos-copy" class="ef-btn prompt-mini-btn" type="button" title="复制正向提示词">复制</button>
                     <button id="btn-pos-paste" class="ef-btn prompt-mini-btn" type="button" title="从剪贴板粘贴到正向提示词">粘贴</button>
                     <button id="btn-pos-clear" class="ef-btn danger prompt-mini-btn" type="button" title="清空正向提示词">清空</button>
                   </div>
@@ -145,6 +149,7 @@
                   <span class="eyebrow">// NEGATIVE · 反向提示词</span>
                   <span id="neg-prompt-hint" class="prompt-neg-hint hidden">当前工作流无负向节点</span>
                   <div class="prompt-field-actions">
+                    <button id="btn-neg-copy" class="ef-btn prompt-mini-btn" type="button" title="复制反向提示词">复制</button>
                     <button id="btn-neg-paste" class="ef-btn prompt-mini-btn" type="button" title="从剪贴板粘贴到反向提示词">粘贴</button>
                     <button id="btn-neg-clear" class="ef-btn danger prompt-mini-btn" type="button" title="清空反向提示词">清空</button>
                   </div>
@@ -215,6 +220,7 @@
               </div>
               <span id="runs-counter" class="fields">0 条</span>
               <button id="btn-open-compare" class="ef-btn" type="button" disabled>A/B 对比</button>
+              <button id="btn-runs-batch" class="ef-btn" type="button" title="进入批量选择并删除对比记录">批量删除</button>
               <button id="btn-collapse-compare" class="ef-btn pane-collapse-btn" type="button" aria-expanded="true" title="折叠对比记录到底部">
                 <svg class="ef-ico pane-collapse-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                   <path d="M2.5 2.5L6 6L9.5 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
@@ -223,6 +229,15 @@
                 <span class="pane-collapse-label">折叠</span>
               </button>
             </div>
+          </div>
+          <div id="runs-batch-bar" class="batch-bar hidden" role="toolbar" aria-label="对比记录批量删除工具栏">
+            <span class="batch-count mono">已选 <strong id="runs-batch-count">0</strong> 项</span>
+            <button id="btn-runs-select-all" class="ef-btn prompt-mini-btn" type="button">全选</button>
+            <button id="btn-runs-select-inv" class="ef-btn prompt-mini-btn" type="button">反选</button>
+            <button id="btn-runs-select-clear" class="ef-btn prompt-mini-btn" type="button">清空</button>
+            <div class="spacer"></div>
+            <button id="btn-runs-batch-del" class="ef-btn danger prompt-mini-btn" type="button" disabled>删除已选 (0)</button>
+            <button id="btn-runs-batch-exit" class="ef-btn prompt-mini-btn" type="button">退出</button>
           </div>
         </div>
         <div class="runs-pane-body">
@@ -248,6 +263,7 @@
               </div>
               <span id="gallery-counter" class="fields">0 张</span>
               <button id="btn-gallery-refresh" class="ef-btn" type="button" title="刷新跑图记录">刷新</button>
+              <button id="btn-gallery-batch" class="ef-btn" type="button" title="进入批量选择并删除跑图记录">批量删除</button>
               <button id="btn-collapse-gallery" class="ef-btn pane-collapse-btn" type="button" aria-expanded="true" title="折叠跑图记录到底部">
                 <svg class="ef-ico pane-collapse-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                   <path d="M2.5 2.5L6 6L9.5 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
@@ -256,6 +272,15 @@
                 <span class="pane-collapse-label">折叠</span>
               </button>
             </div>
+          </div>
+          <div id="gallery-batch-bar" class="batch-bar hidden" role="toolbar" aria-label="跑图记录批量删除工具栏">
+            <span class="batch-count mono">已选 <strong id="gallery-batch-count">0</strong> 项</span>
+            <button id="btn-gallery-select-all" class="ef-btn prompt-mini-btn" type="button">全选当前页</button>
+            <button id="btn-gallery-select-inv" class="ef-btn prompt-mini-btn" type="button">反选</button>
+            <button id="btn-gallery-select-clear" class="ef-btn prompt-mini-btn" type="button">清空</button>
+            <div class="spacer"></div>
+            <button id="btn-gallery-batch-del" class="ef-btn danger prompt-mini-btn" type="button" disabled>删除已选 (0)</button>
+            <button id="btn-gallery-batch-exit" class="ef-btn prompt-mini-btn" type="button">退出</button>
           </div>
         </div>
         <div class="runs-pane-body">

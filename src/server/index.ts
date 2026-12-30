@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { ComfyClient } from './comfy.js';
 import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
 import { extractPngPromptGraph, listGallery } from './gallery.js';
-import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative } from './image-actions.js';
+import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative, trashOrDeleteFilesBatchNative } from './image-actions.js';
 import { PrevisStore, queryPrevisPipeline } from './previs.js';
 import { ThumbCache } from './thumbs.js';
 import { startWebServer, type AppToolEntry, type StartedWebServer } from './web-server.js';
@@ -1002,8 +1002,15 @@ registerAppTool(
     sweepWeights: z.array(z.number().min(-2).max(2)).optional(),
     skipSecondPass: z.boolean().optional(),
     fullPassFromRunId: z.string().optional(),
+    fullPassFromGallery: z
+      .object({
+        imagePath: z.string().optional(),
+        promptId: z.string().optional(),
+        title: z.string().optional(),
+      })
+      .optional(),
   },
-  async ({ mode, sweepTargetId, sweepWeights, skipSecondPass, fullPassFromRunId }) => {
+  async ({ mode, sweepTargetId, sweepWeights, skipSecondPass, fullPassFromRunId, fullPassFromGallery }) => {
     try {
       if (fullPassFromRunId) {
         const src = store.state.runs.find((r) => r.id === fullPassFromRunId);
@@ -1014,6 +1021,38 @@ registerAppTool(
           seed: src.seed,
           lockSeed: true,
           prompt: src.fullPrompt || undefined,
+          negativePrompt: src.negativePrompt,
+          skipSecondPass: false,
+        });
+        return okJson('ok', { runs: [compactRun(run)] });
+      }
+      if (fullPassFromGallery) {
+        const wf = store.state.activeWorkflow;
+        if (!wf.rawApi || !wf.analysis?.secondPassInfo?.hasSecondPass) {
+          return errResult('当前载入的工作流不含二采阶段，请先载入对应的双采工作流后再点「二采精出」');
+        }
+        let srcGraph: Record<string, any> | null = null;
+        if (fullPassFromGallery.imagePath) {
+          const safe = resolveSafeImagePath(store.state.workspaceDir, store.state.outputDir, fullPassFromGallery.imagePath);
+          if (safe) srcGraph = extractPngPromptGraph(safe);
+        }
+        if (!srcGraph && fullPassFromGallery.promptId) {
+          const hist = await comfy.getHistoryItem(store.state.comfyUrl, fullPassFromGallery.promptId).catch(() => null);
+          const g = Array.isArray(hist?.prompt) ? hist.prompt[2] : null;
+          if (g && isApiWorkflow(g)) srcGraph = g;
+        }
+        if (!srcGraph) {
+          return errResult('该跑图记录不含可恢复的源工作流参数');
+        }
+        const srcAnalysis = analyzeWorkflow(srcGraph);
+        const baseName = (fullPassFromGallery.title || srcAnalysis.presetName || '跑图').replace(/（完整二采）$/, '');
+        const run = await submitSingleRun({
+          rows: srcAnalysis.rows,
+          presetName: `${baseName}（完整二采）`,
+          seed: srcAnalysis.seed >= 0 ? srcAnalysis.seed : store.state.draft.seed,
+          lockSeed: true,
+          prompt: srcAnalysis.prompt || undefined,
+          negativePrompt: srcAnalysis.negativePrompt,
           skipSecondPass: false,
         });
         return okJson('ok', { runs: [compactRun(run)] });
@@ -1220,6 +1259,22 @@ registerAppTool(
     store.state.runs = store.state.runs.filter((r) => r.id !== runId);
     store.save();
     return okJson('ok', { deleted: true });
+  },
+);
+
+registerAppTool(
+  'app_delete_runs_batch',
+  'Batch delete multiple run records from STRATA Studio comparison history (does not delete PNG files on disk).',
+  {
+    runIds: z.array(z.string().min(1)).min(1).max(200),
+  },
+  async ({ runIds }) => {
+    const idSet = new Set(runIds);
+    const before = store.state.runs.length;
+    store.state.runs = store.state.runs.filter((r) => !idSet.has(r.id));
+    const deletedCount = before - store.state.runs.length;
+    store.save();
+    return okJson('ok', { deletedCount, remainingCount: store.state.runs.length });
   },
 );
 
@@ -2162,6 +2217,80 @@ registerAppTool(
         }
       }
       return okJson('ok', { deleted: true, deletedFile, recycled });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_delete_gallery_batch',
+  'Batch delete gallery images (atomically validating all local files reside in outputDir and sending them to the Recycle Bin in one pass).',
+  {
+    items: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          localPath: z.string().optional(),
+          promptId: z.string().optional(),
+        }),
+      )
+      .min(1)
+      .max(100),
+  },
+  async ({ items }) => {
+    try {
+      const outRoot = path.resolve(store.state.outputDir);
+      const normRoot = process.platform === 'win32' ? outRoot.toLowerCase() : outRoot;
+      const validPaths: string[] = [];
+      const promptIds: string[] = [];
+
+      // Validate ALL local paths before deleting anything
+      for (const it of items) {
+        if (it.localPath && it.localPath.trim()) {
+          const target = path.resolve(it.localPath.trim());
+          const normTarget = process.platform === 'win32' ? target.toLowerCase() : target;
+          const insideOut = normTarget.startsWith(normRoot + path.sep);
+          const ext = path.extname(target).toLowerCase();
+          const allowedExt = ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp';
+          if (!insideOut || !allowedExt) {
+            return errResult('仅允许删除输出目录 (outputDir) 内的图片文件');
+          }
+          if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+            validPaths.push(target);
+          }
+        }
+        if (it.promptId && it.promptId.trim()) {
+          promptIds.push(it.promptId.trim());
+        }
+      }
+
+      const { deletedPaths, recycledCount } = await trashOrDeleteFilesBatchNative(validPaths);
+      if (deletedPaths.length > 0) {
+        const delSet = new Set(deletedPaths.map((p) => (process.platform === 'win32' ? p.toLowerCase() : p)));
+        for (const r of store.state.runs) {
+          if (r.localOutputPath) {
+            const rp = path.resolve(r.localOutputPath);
+            const key = process.platform === 'win32' ? rp.toLowerCase() : rp;
+            if (delSet.has(key)) r.localOutputPath = null;
+          }
+        }
+      }
+
+      if (promptIds.length > 0) {
+        const uniqPids = Array.from(new Set(promptIds));
+        await comfy.deleteHistoryItems(store.state.comfyUrl, uniqPids).catch(() => false);
+        const cur = store.state.hiddenGalleryPromptIds || [];
+        const merged = Array.from(new Set([...uniqPids, ...cur])).slice(0, 500);
+        store.state.hiddenGalleryPromptIds = merged;
+      }
+
+      store.save();
+      return okJson('ok', {
+        deletedCount: items.length,
+        deletedFileCount: deletedPaths.length,
+        recycledCount,
+      });
     } catch (err: any) {
       return errResult(err?.message || String(err));
     }

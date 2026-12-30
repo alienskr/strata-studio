@@ -246,12 +246,14 @@ interface GalleryItem {
   mtimeMs: number;
   localPath: string | null;
   promptId: string | null;
+  runId?: string | null;
   comfyImage: ComfyImageRef | null;
   imageCount: number;
   hasGraph: boolean;
   loraCount: number;
   seed: number;
   hasSecondPass: boolean;
+  skippedSecondPass?: boolean;
   presetName: string;
 }
 
@@ -702,6 +704,15 @@ let ddGalleryDate!: EfDropdown;
 let submittingSingleRun = false;
 let galleryConfirmTimer: number | null = null;
 let galleryConfirmId = '';
+let runsBatchMode = false;
+const selectedRunIds = new Set<string>();
+let lastSelectedRunId = '';
+let runsBatchConfirmTimer: number | null = null;
+let galleryBatchMode = false;
+const selectedGalleryIds = new Set<string>();
+let lastSelectedGalleryId = '';
+let galleryBatchConfirmTimer: number | null = null;
+let prevWfHasSecondPass = false;
 let gallerySearchTimer: number | null = null;
 let galleryObserver: IntersectionObserver | null = null;
 let galleryFetchInFlight = 0;
@@ -1441,9 +1452,30 @@ function applyNavigation(nav?: { mode?: 'lora' | 'flow' | 'comp'; preferLive?: b
   }
 }
 
+function areLoraRowsEqual(a: LoraRow[], b: LoraRow[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ra = a[i];
+    const rb = b[i];
+    if (norm(ra.id) !== norm(rb.id)) return false;
+    if (Boolean(ra.on) !== Boolean(rb.on)) return false;
+    if (Math.abs(roundW(ra.w) - roundW(rb.w)) >= 0.001) return false;
+  }
+  return true;
+}
+
+function recomputePresetDirty(): boolean {
+  if (state.selectedPresetIdx < 0 || !state.presets.presets[state.selectedPresetIdx]) {
+    state.dirty = false;
+  } else {
+    state.dirty = !areLoraRowsEqual(state.draft.rows, state.presets.presets[state.selectedPresetIdx].rows);
+  }
+  $('dirty-badge').classList.toggle('hidden', !state.dirty);
+  return state.dirty;
+}
+
 function scheduleSyncDraft() {
-  state.dirty = true;
-  $('dirty-badge').classList.remove('hidden');
+  recomputePresetDirty();
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = window.setTimeout(async () => {
     try {
@@ -1483,6 +1515,11 @@ function renderStatus() {
       : '将执行完整一采 + 二采放大流程（点击切换回极速一采）';
   }
   renderAttachButtons();
+  const wfHasSp = Boolean(state.activeWorkflow.hasSecondPass);
+  if (wfHasSp !== prevWfHasSecondPass) {
+    prevWfHasSecondPass = wfHasSp;
+    if (state.galleryItems.length > 0) renderGallery();
+  }
 }
 
 function renderPresets() {
@@ -1497,7 +1534,7 @@ function renderPresets() {
   ddPreset.setOptions(options, String(state.selectedPresetIdx));
   $('btn-preset-save').toggleAttribute('disabled', state.selectedPresetIdx < 0);
   $('btn-preset-del').toggleAttribute('disabled', state.selectedPresetIdx < 0);
-  $('dirty-badge').classList.toggle('hidden', !state.dirty);
+  recomputePresetDirty();
   renderAttachButtons();
 }
 
@@ -1597,6 +1634,8 @@ function runCardSignature(r: RunRecord): string {
     state.activeWorkflow.hasSecondPass ? 1 : 0,
     canAttachToChat ? 1 : 0,
     attachedRunIds.has(r.id) ? 1 : 0,
+    runsBatchMode ? 1 : 0,
+    selectedRunIds.has(r.id) ? 1 : 0,
   ].join('\x1f');
 }
 
@@ -1634,13 +1673,18 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
   const collectBtn = r.hasImage
     ? `<button class="ef-btn" data-ract="collect" data-id="${esc(r.id)}" type="button" title="收入构图模范库">收模范</button>`
     : '';
+  const isSelected = runsBatchMode && selectedRunIds.has(r.id);
+  const checkHtml = runsBatchMode
+    ? `<span class="batch-check" aria-hidden="true">${isSelected ? '✓' : ''}</span>`
+    : '';
   return `
-  <article class="run-card${r.status === 'running' || r.status === 'queued' ? ' running' : ''}${isNew ? ' is-new' : ''}" data-run="${esc(r.id)}" data-sig="${esc(sig)}">
+  <article class="run-card${r.status === 'running' || r.status === 'queued' ? ' running' : ''}${isNew ? ' is-new' : ''}${isSelected ? ' is-selected' : ''}" data-run="${esc(r.id)}" data-sig="${esc(sig)}">
     <div class="run-thumb" data-ract="inspect" data-id="${esc(r.id)}">
       ${thumbInner}
       <span class="run-badge">#${pad2(r.index)}</span>
       ${sweepBadge}
       ${fastBadge}
+      ${checkHtml}
     </div>
     <div class="run-info">
       <div class="run-title" title="${esc(r.presetName)}">${esc(r.presetName)}</div>
@@ -1782,6 +1826,136 @@ async function abortTask(opts: {
   }
 }
 
+function resetRunsBatchConfirm() {
+  if (runsBatchConfirmTimer) {
+    clearTimeout(runsBatchConfirmTimer);
+    runsBatchConfirmTimer = null;
+  }
+  const btn = document.getElementById('btn-runs-batch-del') as HTMLButtonElement | null;
+  if (btn) {
+    btn.classList.remove('is-confirming');
+    btn.dataset.confirmBatch = '0';
+    btn.textContent = `删除已选 (${selectedRunIds.size})`;
+  }
+}
+
+function syncRunsBatchBar() {
+  const validIds = new Set(state.runs.map((r) => r.id));
+  for (const id of Array.from(selectedRunIds)) {
+    if (!validIds.has(id)) selectedRunIds.delete(id);
+  }
+  const bar = document.getElementById('runs-batch-bar');
+  const toggleBtn = document.getElementById('btn-runs-batch');
+  const strip = document.getElementById('runs-strip');
+  if (bar) bar.classList.toggle('hidden', !runsBatchMode);
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('is-attached', runsBatchMode);
+    toggleBtn.textContent = runsBatchMode ? '退出批量' : '批量删除';
+  }
+  if (strip) strip.classList.toggle('is-batch-mode', runsBatchMode);
+  const countEl = document.getElementById('runs-batch-count');
+  if (countEl) countEl.textContent = String(selectedRunIds.size);
+  const delBtn = document.getElementById('btn-runs-batch-del') as HTMLButtonElement | null;
+  if (delBtn) {
+    delBtn.disabled = selectedRunIds.size === 0;
+    if (delBtn.dataset.confirmBatch === '1') {
+      if (selectedRunIds.size === 0) resetRunsBatchConfirm();
+      else delBtn.textContent = `确认删除 (${selectedRunIds.size})`;
+    } else {
+      delBtn.textContent = `删除已选 (${selectedRunIds.size})`;
+    }
+  }
+}
+
+function setRunsBatchMode(active: boolean) {
+  runsBatchMode = active;
+  if (!active) {
+    selectedRunIds.clear();
+    lastSelectedRunId = '';
+  }
+  resetRunsBatchConfirm();
+  syncRunsBatchBar();
+  renderRuns();
+}
+
+function resetGalleryBatchConfirm() {
+  if (galleryBatchConfirmTimer) {
+    clearTimeout(galleryBatchConfirmTimer);
+    galleryBatchConfirmTimer = null;
+  }
+  const btn = document.getElementById('btn-gallery-batch-del') as HTMLButtonElement | null;
+  if (btn) {
+    btn.classList.remove('is-confirming');
+    btn.dataset.confirmBatch = '0';
+    btn.textContent = `删除已选 (${selectedGalleryIds.size})`;
+  }
+}
+
+function syncGalleryBatchBar() {
+  const validIds = new Set(state.galleryItems.map((it) => it.id));
+  for (const id of Array.from(selectedGalleryIds)) {
+    if (!validIds.has(id)) selectedGalleryIds.delete(id);
+  }
+  const bar = document.getElementById('gallery-batch-bar');
+  const toggleBtn = document.getElementById('btn-gallery-batch');
+  const strip = document.getElementById('gallery-strip');
+  if (bar) bar.classList.toggle('hidden', !galleryBatchMode);
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('is-attached', galleryBatchMode);
+    toggleBtn.textContent = galleryBatchMode ? '退出批量' : '批量删除';
+  }
+  if (strip) strip.classList.toggle('is-batch-mode', galleryBatchMode);
+  const countEl = document.getElementById('gallery-batch-count');
+  if (countEl) countEl.textContent = String(selectedGalleryIds.size);
+  const delBtn = document.getElementById('btn-gallery-batch-del') as HTMLButtonElement | null;
+  if (delBtn) {
+    delBtn.disabled = selectedGalleryIds.size === 0;
+    if (delBtn.dataset.confirmBatch === '1') {
+      if (selectedGalleryIds.size === 0) resetGalleryBatchConfirm();
+      else delBtn.textContent = `确认删除 (${selectedGalleryIds.size})`;
+    } else {
+      delBtn.textContent = `删除已选 (${selectedGalleryIds.size})`;
+    }
+  }
+}
+
+function setGalleryBatchMode(active: boolean) {
+  galleryBatchMode = active;
+  if (!active) {
+    selectedGalleryIds.clear();
+    lastSelectedGalleryId = '';
+  }
+  resetGalleryBatchConfirm();
+  syncGalleryBatchBar();
+  updateGallerySelectionDom();
+}
+
+function updateGallerySelectionDom() {
+  const strip = document.getElementById('gallery-strip');
+  if (!strip) return;
+  strip.classList.toggle('is-batch-mode', galleryBatchMode);
+  strip.querySelectorAll('.run-card[data-gal]').forEach((el) => {
+    const card = el as HTMLElement;
+    const id = card.dataset.gal || '';
+    const isSel = galleryBatchMode && selectedGalleryIds.has(id);
+    card.classList.toggle('is-selected', isSel);
+    const thumb = card.querySelector('.run-thumb');
+    if (!thumb) return;
+    let chk = thumb.querySelector('.batch-check') as HTMLElement | null;
+    if (galleryBatchMode) {
+      if (!chk) {
+        chk = document.createElement('span');
+        chk.className = 'batch-check';
+        chk.setAttribute('aria-hidden', 'true');
+        thumb.appendChild(chk);
+      }
+      chk.textContent = isSel ? '✓' : '';
+    } else {
+      chk?.remove();
+    }
+  });
+}
+
 function renderRuns() {
   const strip = $('runs-strip');
   const runs = state.runs;
@@ -1790,6 +1964,7 @@ function renderRuns() {
   $('btn-open-compare').toggleAttribute('disabled', completedCount < 1);
 
   syncActiveActionButtons();
+  syncRunsBatchBar();
 
   if (runs.length === 0) {
     if (!strip.querySelector('.runs-empty')) {
@@ -2240,7 +2415,7 @@ function restoreRun(runId: string) {
   state.draft.lockSeed = true;
   if (r.fullPrompt) state.draft.prompt = r.fullPrompt;
   if (typeof r.negativePrompt === 'string') state.draft.negativePrompt = r.negativePrompt;
-  state.dirty = true;
+  recomputePresetDirty();
   renderAll(true);
   scheduleSyncDraft();
   showToast(`已恢复 #${pad2(r.index)} 的配置与种子`);
@@ -2503,18 +2678,20 @@ function renderGallery() {
 
   if (state.galleryItems.length === 0) {
     strip.innerHTML = `<div class="runs-empty">${state.galleryLoading ? '正在扫描跑图记录…' : '暂无符合条件的跑图记录。'}</div>`;
+    syncGalleryBatchBar();
     return;
   }
 
+  syncGalleryBatchBar();
   strip.innerHTML = state.galleryItems
     .map((it) => {
       const dateBadge = state.galleryDate === 'ALL' ? `${it.date.slice(5)} ${it.timeText}` : it.timeText;
       const rightBadge = it.imageCount > 1
         ? `<span class="run-badge sweep">图 ${it.imageCount}</span>`
         : (it.source === 'history' ? `<span class="run-badge sweep">历史</span>` : '');
-      const passBadge = it.hasGraph
-        ? `<span class="run-badge gal-badge-pass">${it.hasSecondPass ? '双采' : '单采'}</span>`
-        : '';
+      const passBadge = it.skippedSecondPass
+        ? `<span class="run-badge fast">一采</span>`
+        : (it.hasGraph ? `<span class="run-badge gal-badge-pass">${it.hasSecondPass ? '双采' : '单采'}</span>` : '');
       const thumbKey = it.localPath
         ? `path:${it.localPath}`
         : (it.comfyImage ? `comfy:${comfyImgKey(it.comfyImage)}` : '');
@@ -2526,24 +2703,33 @@ function renderGallery() {
         ? `Seed ${it.seed >= 0 ? it.seed : '—'} │ LoRA ${it.loraCount}`
         : `${it.date} │ 无工作流元数据`;
       const canCapture = Boolean(it.hasGraph || it.promptId);
+      const fullPassBtn = it.skippedSecondPass && state.activeWorkflow.hasSecondPass
+        ? `<button class="ef-btn go" data-gact="fullpass" data-gid="${esc(it.id)}" type="button" title="用相同种子与 LoRA 跑完整二采放大">二采精出</button>`
+        : '';
       const attKey = `gal:${it.id}`;
       const isAtt = attachedSourceWorkflows.has(attKey) && canAttachToChat;
       const attLabel = (!IS_WEB_MODE && canAttachToChat)
         ? (isAtt ? '已附带' : '附带')
         : '复制图片元数据';
+      const isSel = galleryBatchMode && selectedGalleryIds.has(it.id);
+      const checkHtml = galleryBatchMode
+        ? `<span class="batch-check" aria-hidden="true">${isSel ? '✓' : ''}</span>`
+        : '';
       return `
-      <article class="run-card" data-gal="${esc(it.id)}">
+      <article class="run-card${isSel ? ' is-selected' : ''}" data-gal="${esc(it.id)}">
         <div class="run-thumb" data-gal-thumb="${esc(it.id)}" data-gact="preview" data-gid="${esc(it.id)}" title="点击放大检视">
           ${thumbInner}
           <span class="run-badge">${esc(dateBadge)}</span>
           ${rightBadge}
           ${passBadge}
+          ${checkHtml}
         </div>
         <div class="run-info">
           <div class="run-title" title="${esc(it.filename)}">${esc(it.title)}</div>
           <div class="fields">${esc(metaLine)}</div>
           <div class="run-actions">
             <button class="ef-btn go grow" data-gact="capture" data-gid="${esc(it.id)}" type="button" ${canCapture ? '' : 'disabled'} title="${canCapture ? '直接捕获此图的工作流、LoRA 与种子' : '此图片不包含可捕获的工作流信息'}">捕获</button>
+            ${fullPassBtn}
             <button class="ef-btn" data-gact="saveas" data-gid="${esc(it.id)}" type="button" title="将原图另存到本地">另存为</button>
             <button class="ef-btn" data-gact="copyimg" data-gid="${esc(it.id)}" type="button" title="复制原图到剪贴板">复制图片</button>
             <button class="ef-btn${isAtt ? ' is-attached' : ''}" data-gact="attach" data-gid="${esc(it.id)}" type="button">${attLabel}</button>
@@ -2652,8 +2838,13 @@ function applyPaneCollapse() {
 }
 
 function togglePaneCollapse(target: 'compare' | 'gallery') {
-  if (target === 'compare') state.compareCollapsed = !state.compareCollapsed;
-  else state.galleryCollapsed = !state.galleryCollapsed;
+  if (target === 'compare') {
+    state.compareCollapsed = !state.compareCollapsed;
+    if (state.compareCollapsed && runsBatchMode) setRunsBatchMode(false);
+  } else {
+    state.galleryCollapsed = !state.galleryCollapsed;
+    if (state.galleryCollapsed && galleryBatchMode) setGalleryBatchMode(false);
+  }
   applyPaneCollapse();
   callTool('app_save_settings', {
     compareCollapsed: state.compareCollapsed,
@@ -3304,7 +3495,176 @@ function wireEvents() {
       void loadGallery(false);
     }
   });
+  $('btn-runs-batch').addEventListener('click', () => setRunsBatchMode(!runsBatchMode));
+  $('btn-runs-batch-exit').addEventListener('click', () => setRunsBatchMode(false));
+  $('btn-runs-select-all').addEventListener('click', () => {
+    state.runs.forEach((r) => selectedRunIds.add(r.id));
+    resetRunsBatchConfirm();
+    renderRuns();
+  });
+  $('btn-runs-select-inv').addEventListener('click', () => {
+    state.runs.forEach((r) => {
+      if (selectedRunIds.has(r.id)) selectedRunIds.delete(r.id);
+      else selectedRunIds.add(r.id);
+    });
+    resetRunsBatchConfirm();
+    renderRuns();
+  });
+  $('btn-runs-select-clear').addEventListener('click', () => {
+    selectedRunIds.clear();
+    lastSelectedRunId = '';
+    resetRunsBatchConfirm();
+    renderRuns();
+  });
+  $('btn-runs-batch-del').addEventListener('click', async () => {
+    if (selectedRunIds.size === 0) return;
+    const btn = $<HTMLButtonElement>('btn-runs-batch-del');
+    if (btn.dataset.confirmBatch !== '1') {
+      if (runsBatchConfirmTimer) clearTimeout(runsBatchConfirmTimer);
+      btn.dataset.confirmBatch = '1';
+      btn.classList.add('is-confirming');
+      btn.textContent = `确认删除 (${selectedRunIds.size})`;
+      runsBatchConfirmTimer = window.setTimeout(() => resetRunsBatchConfirm(), 3500);
+      return;
+    }
+    const ids = Array.from(selectedRunIds);
+    resetRunsBatchConfirm();
+    btn.disabled = true;
+    btn.textContent = '删除中…';
+    try {
+      const res = await callTool<{ deletedCount: number }>('app_delete_runs_batch', { runIds: ids });
+      const idSet = new Set(ids);
+      state.runs = state.runs.filter((r) => !idSet.has(r.id));
+      let attChanged = false;
+      for (const rid of ids) {
+        imageCache.delete(rid);
+        cardThumbCache.delete(`run:${rid}`);
+        if (attachedRunIds.delete(rid)) attChanged = true;
+      }
+      if (attChanged) syncAllAttachedContext().catch(() => {});
+      setRunsBatchMode(false);
+      showToast(`已批量删除 ${res.deletedCount} 条对比记录`);
+    } catch (err: any) {
+      btn.disabled = false;
+      syncRunsBatchBar();
+      showToast(err?.message || '批量删除失败');
+    }
+  });
+
+  $('btn-gallery-batch').addEventListener('click', () => setGalleryBatchMode(!galleryBatchMode));
+  $('btn-gallery-batch-exit').addEventListener('click', () => setGalleryBatchMode(false));
+  $('btn-gallery-select-all').addEventListener('click', () => {
+    state.galleryItems.forEach((it) => selectedGalleryIds.add(it.id));
+    resetGalleryBatchConfirm();
+    updateGallerySelectionDom();
+    syncGalleryBatchBar();
+  });
+  $('btn-gallery-select-inv').addEventListener('click', () => {
+    state.galleryItems.forEach((it) => {
+      if (selectedGalleryIds.has(it.id)) selectedGalleryIds.delete(it.id);
+      else selectedGalleryIds.add(it.id);
+    });
+    resetGalleryBatchConfirm();
+    updateGallerySelectionDom();
+    syncGalleryBatchBar();
+  });
+  $('btn-gallery-select-clear').addEventListener('click', () => {
+    selectedGalleryIds.clear();
+    lastSelectedGalleryId = '';
+    resetGalleryBatchConfirm();
+    updateGallerySelectionDom();
+    syncGalleryBatchBar();
+  });
+  $('btn-gallery-batch-del').addEventListener('click', async () => {
+    const picked = state.galleryItems.filter((it) => selectedGalleryIds.has(it.id));
+    if (picked.length === 0) return;
+    const btn = $<HTMLButtonElement>('btn-gallery-batch-del');
+    if (btn.dataset.confirmBatch !== '1') {
+      if (galleryBatchConfirmTimer) clearTimeout(galleryBatchConfirmTimer);
+      btn.dataset.confirmBatch = '1';
+      btn.classList.add('is-confirming');
+      btn.textContent = `确认删除 (${picked.length})`;
+      galleryBatchConfirmTimer = window.setTimeout(() => resetGalleryBatchConfirm(), 3500);
+      return;
+    }
+    resetGalleryBatchConfirm();
+    btn.disabled = true;
+    btn.textContent = '删除中…';
+    try {
+      const res = await callTool<{ deletedCount: number; deletedFileCount: number; recycledCount: number }>(
+        'app_delete_gallery_batch',
+        {
+          items: picked.map((it) => ({
+            id: it.id,
+            localPath: it.localPath || undefined,
+            promptId: it.promptId || undefined,
+          })),
+        },
+      );
+      let attChanged = false;
+      for (const it of picked) {
+        if (it.localPath) {
+          atlasImageCache.delete(it.localPath);
+          cardThumbCache.delete(`path:${it.localPath}`);
+        }
+        if (it.comfyImage) {
+          const ck = comfyImgKey(it.comfyImage);
+          comfyImgCache.delete(ck);
+          cardThumbCache.delete(`comfy:${ck}`);
+        }
+        if (attachedSourceWorkflows.delete(`gal:${it.id}`)) attChanged = true;
+      }
+      if (attChanged) {
+        syncAllAttachedContext().catch(() => {});
+        refreshAllAttachUi();
+      }
+      const delSet = new Set(picked.map((x) => x.id));
+      state.galleryItems = state.galleryItems.filter((x) => !delSet.has(x.id));
+      setGalleryBatchMode(false);
+      renderGallery();
+      void loadGallery(false);
+      showToast(
+        res.recycledCount > 0
+          ? `已批量移至回收站 ${res.recycledCount} 张`
+          : `已批量删除 ${res.deletedCount} 条跑图记录`,
+      );
+    } catch (err: any) {
+      btn.disabled = false;
+      syncGalleryBatchBar();
+      showToast(err?.message || '批量删除失败');
+    }
+  });
+
   $('gallery-strip').addEventListener('click', async (e) => {
+    if (galleryBatchMode) {
+      const card = (e.target as HTMLElement).closest('.run-card[data-gal]') as HTMLElement | null;
+      if (!card) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const gid = card.dataset.gal || '';
+      if (!gid) return;
+      if ((e as MouseEvent).shiftKey && lastSelectedGalleryId) {
+        const idxA = state.galleryItems.findIndex((x) => x.id === lastSelectedGalleryId);
+        const idxB = state.galleryItems.findIndex((x) => x.id === gid);
+        if (idxA >= 0 && idxB >= 0) {
+          const [lo, hi] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          const shouldSelect = !selectedGalleryIds.has(gid);
+          for (let i = lo; i <= hi; i++) {
+            if (shouldSelect) selectedGalleryIds.add(state.galleryItems[i].id);
+            else selectedGalleryIds.delete(state.galleryItems[i].id);
+          }
+        }
+      } else if (selectedGalleryIds.has(gid)) {
+        selectedGalleryIds.delete(gid);
+      } else {
+        selectedGalleryIds.add(gid);
+      }
+      lastSelectedGalleryId = gid;
+      resetGalleryBatchConfirm();
+      updateGallerySelectionDom();
+      syncGalleryBatchBar();
+      return;
+    }
     const el = (e.target as HTMLElement).closest('[data-gact]') as HTMLElement | null;
     if (!el) return;
     const act = el.dataset.gact;
@@ -3372,6 +3732,42 @@ function wireEvents() {
         showToast(`已捕获跑图：${state.activeWorkflow.title}`);
       } catch (err: any) {
         showToast(err?.message || '捕获失败');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+      return;
+    }
+
+    if (act === 'fullpass') {
+      const btn = el as HTMLButtonElement;
+      const origText = btn.textContent || '二采精出';
+      btn.disabled = true;
+      btn.textContent = '提交中…';
+      try {
+        const res = await callTool<{ runs: RunRecord[] }>('app_submit_run', {
+          mode: 'single',
+          fullPassFromRunId: item.runId || undefined,
+          fullPassFromGallery: !item.runId
+            ? {
+                imagePath: item.localPath || undefined,
+                promptId: item.promptId || undefined,
+                title: item.title,
+              }
+            : undefined,
+        });
+        state.runs.unshift(...res.runs);
+        if (res.runs[0]) {
+          state.flowRunId = res.runs[0].id;
+          state.flowSelectedKey = `run:${res.runs[0].id}`;
+        }
+        renderRuns();
+        ensurePolling();
+        void pollGlobalLiveStatus();
+        showToast('已提交同种子完整二采精出任务');
+        await switchMode('flow');
+      } catch (err: any) {
+        showToast(err?.message || '提交二采精出失败');
       } finally {
         btn.disabled = false;
         btn.textContent = origText;
@@ -4107,6 +4503,38 @@ function wireEvents() {
       btn.disabled = false;
     }
   };
+  $('btn-pos-copy').addEventListener('click', async () => {
+    const text = state.draft.prompt || '';
+    if (!text.trim()) {
+      showToast('正向提示词为空');
+      return;
+    }
+    await copyTextToClipboard(text);
+    flashDone($('btn-pos-copy'));
+    showToast('已复制正向提示词');
+  });
+  $('btn-neg-copy').addEventListener('click', async () => {
+    const text = state.draft.negativePrompt || '';
+    if (!text.trim()) {
+      showToast('反向提示词为空');
+      return;
+    }
+    await copyTextToClipboard(text);
+    flashDone($('btn-neg-copy'));
+    showToast('已复制反向提示词');
+  });
+  $('btn-prompt-copy-all').addEventListener('click', async () => {
+    const pos = (state.draft.prompt || '').trim();
+    const neg = (state.draft.negativePrompt || '').trim();
+    if (!pos && !neg) {
+      showToast('正/反向提示词均为空');
+      return;
+    }
+    const combined = `[正向提示词]\n${pos || '（无）'}\n\n[反向提示词]\n${neg || '（无）'}`;
+    await copyTextToClipboard(combined);
+    flashDone($('btn-prompt-copy-all'));
+    showToast('已复制正/反向提示词');
+  });
   $('btn-pos-paste').addEventListener('click', () => void pasteIntoPrompt('pos', 'btn-pos-paste'));
   $('btn-neg-paste').addEventListener('click', () => void pasteIntoPrompt('neg', 'btn-neg-paste'));
   $('btn-pos-clear').addEventListener('click', () => {
@@ -4367,6 +4795,34 @@ function wireEvents() {
 
   // Runs strip
   $('runs-strip').addEventListener('click', async (e) => {
+    if (runsBatchMode) {
+      const card = (e.target as HTMLElement).closest('.run-card[data-run]') as HTMLElement | null;
+      if (!card) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rid = card.dataset.run || '';
+      if (!rid) return;
+      if ((e as MouseEvent).shiftKey && lastSelectedRunId) {
+        const idxA = state.runs.findIndex((x) => x.id === lastSelectedRunId);
+        const idxB = state.runs.findIndex((x) => x.id === rid);
+        if (idxA >= 0 && idxB >= 0) {
+          const [lo, hi] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          const shouldSelect = !selectedRunIds.has(rid);
+          for (let i = lo; i <= hi; i++) {
+            if (shouldSelect) selectedRunIds.add(state.runs[i].id);
+            else selectedRunIds.delete(state.runs[i].id);
+          }
+        }
+      } else if (selectedRunIds.has(rid)) {
+        selectedRunIds.delete(rid);
+      } else {
+        selectedRunIds.add(rid);
+      }
+      lastSelectedRunId = rid;
+      resetRunsBatchConfirm();
+      renderRuns();
+      return;
+    }
     const el = (e.target as HTMLElement).closest('[data-ract]') as HTMLElement | null;
     if (!el) return;
     const act = el.dataset.ract;

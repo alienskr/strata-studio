@@ -330,8 +330,9 @@ export class ComfyClient {
     }
   }
 
-  public async deleteHistoryItem(baseUrl: string, promptId: string): Promise<boolean> {
-    if (!promptId || !promptId.trim()) return false;
+  public async deleteHistoryItems(baseUrl: string, promptIds: string[]): Promise<boolean> {
+    const cleanIds = Array.from(new Set(promptIds.map((id) => id.trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return false;
     const url = normalizeUrl(baseUrl);
     try {
       const res = await fetchWithTimeout(
@@ -339,14 +340,18 @@ export class ComfyClient {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ delete: [promptId.trim()] }),
+          body: JSON.stringify({ delete: cleanIds }),
         },
-        4000,
+        6000,
       );
       return res.ok;
     } catch {
       return false;
     }
+  }
+
+  public async deleteHistoryItem(baseUrl: string, promptId: string): Promise<boolean> {
+    return this.deleteHistoryItems(baseUrl, [promptId]);
   }
 
   public async fetchImageBuffer(baseUrl: string, img: ComfyImageRef): Promise<{ buffer: Buffer; mimeType: string } | null> {

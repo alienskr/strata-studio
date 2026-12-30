@@ -17,6 +17,7 @@ interface CachedMeta {
   loraCount: number;
   seed: number;
   hasSecondPass: boolean;
+  skippedSecondPass: boolean;
   presetName: string;
 }
 
@@ -32,12 +33,14 @@ export interface GalleryItem {
   mtimeMs: number;
   localPath: string | null;
   promptId: string | null;
+  runId: string | null;
   comfyImage: ComfyImageRef | null;
   imageCount: number;
   hasGraph: boolean;
   loraCount: number;
   seed: number;
   hasSecondPass: boolean;
+  skippedSecondPass: boolean;
   presetName: string;
 }
 
@@ -146,13 +149,29 @@ export function extractPngPromptGraph(filePath: string): Record<string, any> | n
   }
 }
 
+function detectSkippedSecondPassGraph(
+  graph: Record<string, any>,
+  filename: string,
+  hasSecondPass: boolean,
+): boolean {
+  if (hasSecondPass) return false;
+  if (graph['strata_firstpass_preview'] || graph['strata_firstpass_decode']) return true;
+  const nodes = Object.values(graph);
+  if (nodes.some((n: any) => n?._meta?.strata_skipped_second_pass === true)) return true;
+  if (/^strata_\d+_/i.test(filename)) {
+    const hasSaveNode = nodes.some((n: any) => /save.*image|imagesave|saveanimated/i.test(String(n?.class_type || '')));
+    if (!hasSaveNode) return true;
+  }
+  return false;
+}
+
 export function inspectPngWorkflowMeta(
   filePath: string,
   mtimeMs: number,
   size: number,
 ): Omit<CachedMeta, 'mtimeMs' | 'size'> {
   if (!filePath.toLowerCase().endsWith('.png')) {
-    return { hasGraph: false, loraCount: 0, seed: -1, hasSecondPass: false, presetName: '' };
+    return { hasGraph: false, loraCount: 0, seed: -1, hasSecondPass: false, skippedSecondPass: false, presetName: '' };
   }
   const key = path.resolve(filePath).toLowerCase();
   const cached = metaCache.get(key);
@@ -162,6 +181,7 @@ export function inspectPngWorkflowMeta(
       loraCount: cached.loraCount,
       seed: cached.seed,
       hasSecondPass: cached.hasSecondPass,
+      skippedSecondPass: cached.skippedSecondPass,
       presetName: cached.presetName,
     };
   }
@@ -169,16 +189,19 @@ export function inspectPngWorkflowMeta(
   const graph = extractPngPromptGraph(filePath);
   let entry: CachedMeta;
   if (!graph) {
-    entry = { mtimeMs, size, hasGraph: false, loraCount: 0, seed: -1, hasSecondPass: false, presetName: '' };
+    entry = { mtimeMs, size, hasGraph: false, loraCount: 0, seed: -1, hasSecondPass: false, skippedSecondPass: false, presetName: '' };
   } else {
     const analysis = analyzeWorkflow(graph);
+    const hasSecondPass = Boolean(analysis.secondPassInfo?.hasSecondPass);
+    const skippedSecondPass = detectSkippedSecondPassGraph(graph, path.basename(filePath), hasSecondPass);
     entry = {
       mtimeMs,
       size,
       hasGraph: true,
       loraCount: analysis.rows.length,
       seed: analysis.seed,
-      hasSecondPass: Boolean(analysis.secondPassInfo?.hasSecondPass),
+      hasSecondPass,
+      skippedSecondPass,
       presetName: analysis.presetName || '',
     };
   }
@@ -193,6 +216,7 @@ export function inspectPngWorkflowMeta(
     loraCount: entry.loraCount,
     seed: entry.seed,
     hasSecondPass: entry.hasSecondPass,
+    skippedSecondPass: entry.skippedSecondPass,
     presetName: entry.presetName,
   };
 }
@@ -223,10 +247,12 @@ interface Candidate {
   size: number;
   localPath: string | null;
   promptId: string | null;
+  runId: string | null;
   comfyImage: ComfyImageRef | null;
   imageCount: number;
   promptGraph: Record<string, any> | null;
   presetNameHint: string;
+  skippedSecondPassHint: boolean;
 }
 
 export async function listGallery(opts: {
@@ -241,11 +267,15 @@ export async function listGallery(opts: {
   pageSize?: number;
 }): Promise<GalleryListResult> {
   const runByBase = new Map<string, RunRecord>();
+  const runByPromptId = new Map<string, RunRecord>();
   const seenPromptIds = new Set<string>();
 
   for (const r of opts.runs) {
     if (r.localOutputPath) {
       runByBase.set(path.basename(r.localOutputPath).toLowerCase(), r);
+    }
+    if (r.promptId) {
+      runByPromptId.set(r.promptId, r);
     }
   }
 
@@ -286,10 +316,12 @@ export async function listGallery(opts: {
         size: stat.size,
         localPath: normPath,
         promptId: matchedRun?.promptId || null,
+        runId: matchedRun?.id || null,
         comfyImage: matchedRun?.comfyImage || null,
         imageCount: 1,
         promptGraph: null,
         presetNameHint: matchedRun?.presetName || '',
+        skippedSecondPassHint: Boolean(matchedRun?.skippedSecondPass),
       });
     }
   }
@@ -305,10 +337,11 @@ export async function listGallery(opts: {
       const mtimeMs = typeof h.timestampMs === 'number' && Number.isFinite(h.timestampMs)
         ? h.timestampMs
         : Date.now() - idx * 1000;
+      const matchedRun = runByPromptId.get(h.promptId) || null;
       candidates.push({
         id: `hist:${h.promptId}`,
         source: 'history',
-        title: h.title,
+        title: matchedRun?.presetName || h.title,
         filename: primary.filename,
         date: formatLocalDate(mtimeMs),
         timeText: formatLocalTime(mtimeMs),
@@ -316,10 +349,12 @@ export async function listGallery(opts: {
         size: 0,
         localPath: null,
         promptId: h.promptId,
+        runId: matchedRun?.id || null,
         comfyImage: primary,
         imageCount: h.images.length,
         promptGraph: h.prompt,
-        presetNameHint: '',
+        presetNameHint: matchedRun?.presetName || '',
+        skippedSecondPassHint: Boolean(matchedRun?.skippedSecondPass),
       });
     });
   } catch {
@@ -361,6 +396,7 @@ export async function listGallery(opts: {
     let loraCount = 0;
     let seed = -1;
     let hasSecondPass = false;
+    let metaSkippedSecondPass = false;
     let presetName = c.presetNameHint;
 
     if (c.source === 'local' && c.localPath) {
@@ -369,6 +405,7 @@ export async function listGallery(opts: {
       loraCount = meta.loraCount;
       seed = meta.seed;
       hasSecondPass = meta.hasSecondPass;
+      metaSkippedSecondPass = meta.skippedSecondPass;
       if (!presetName) presetName = meta.presetName;
     } else if (c.source === 'history' && c.promptGraph && isApiWorkflow(c.promptGraph)) {
       const analysis = analyzeWorkflow(c.promptGraph);
@@ -376,6 +413,7 @@ export async function listGallery(opts: {
       loraCount = analysis.rows.length;
       seed = analysis.seed;
       hasSecondPass = Boolean(analysis.secondPassInfo?.hasSecondPass);
+      metaSkippedSecondPass = detectSkippedSecondPassGraph(c.promptGraph, c.filename, hasSecondPass);
       if (!presetName) presetName = analysis.presetName || '';
     }
 
@@ -389,12 +427,14 @@ export async function listGallery(opts: {
       mtimeMs: c.mtimeMs,
       localPath: c.localPath,
       promptId: c.promptId,
+      runId: c.runId,
       comfyImage: c.comfyImage,
       imageCount: c.imageCount,
       hasGraph,
       loraCount,
       seed,
       hasSecondPass,
+      skippedSecondPass: Boolean(c.skippedSecondPassHint || metaSkippedSecondPass),
       presetName,
     };
   });

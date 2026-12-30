@@ -533,6 +533,21 @@ try {
     console.log('PASS: negative prompt detection & ConditioningZeroOut safety');
   }
 
+  // 10. pruneSecondPass marks surviving primary samplers with strata_skipped_second_pass
+  {
+    const mossRaw = makeKMossFixture();
+    const mossAn = wf.analyzeWorkflow(mossRaw);
+    const fast = wf.injectWorkflow(mossRaw, mossAn, {
+      rows: mossAn.rows,
+      seed: 222,
+      lockSeed: true,
+      skipSecondPass: true,
+    });
+    assert.equal(fast.skippedSecondPass, true);
+    assert.equal(fast.modifiedApi['8']?._meta?.strata_skipped_second_pass, true, 'Primary sampler must carry strata_skipped_second_pass marker');
+    console.log('PASS: pruneSecondPass metadata marker');
+  }
+
   console.log('ALL WORKFLOW TESTS PASSED');
 } finally {
   if (fs.existsSync(tmpMod)) fs.unlinkSync(tmpMod);

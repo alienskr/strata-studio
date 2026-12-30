@@ -464,6 +464,12 @@ export function pruneSecondPass(
     }
   }
 
+  for (const pid of secondPassInfo.primarySamplerIds) {
+    if (api[pid] && typeof api[pid] === 'object') {
+      api[pid]._meta = { ...(api[pid]._meta || {}), strata_skipped_second_pass: true };
+    }
+  }
+
   return { pruned: true, removedCount: Math.max(0, beforeCount - Object.keys(api).length) };
 }
 

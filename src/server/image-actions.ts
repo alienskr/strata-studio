@@ -437,3 +437,64 @@ export async function trashOrDeleteFileNative(
   fs.unlinkSync(resolved);
   return { deleted: true, recycled: false };
 }
+
+export async function trashOrDeleteFilesBatchNative(
+  filePaths: string[],
+): Promise<{ deletedPaths: string[]; recycledCount: number }> {
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const raw of filePaths) {
+    if (!raw || !raw.trim()) continue;
+    const resolved = path.resolve(raw.trim());
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (fs.existsSync(resolved)) targets.push(resolved);
+  }
+  if (targets.length === 0) {
+    return { deletedPaths: [], recycledCount: 0 };
+  }
+
+  const deletedPaths: string[] = [];
+  let recycledCount = 0;
+
+  if (process.platform === 'win32' && process.env.STRATA_DELETE_PERMANENT !== '1') {
+    const psScript = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName Microsoft.VisualBasic
+$paths = ConvertFrom-Json -InputObject $env:STRATA_DEL_PATHS_JSON
+foreach ($p in $paths) {
+  if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) {
+    try {
+      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    } catch {}
+  }
+}
+`;
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+    try {
+      await runExecFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        { ...process.env, STRATA_DEL_PATHS_JSON: JSON.stringify(targets) },
+        Math.max(15_000, targets.length * 1000),
+      );
+    } catch {
+      // Remaining files fall back to unlink below
+    }
+    for (const p of targets) {
+      if (!fs.existsSync(p)) {
+        deletedPaths.push(p);
+        recycledCount++;
+      }
+    }
+  }
+
+  for (const p of targets) {
+    if (fs.existsSync(p)) {
+      fs.unlinkSync(p);
+      deletedPaths.push(p);
+    }
+  }
+  return { deletedPaths, recycledCount };
+}
