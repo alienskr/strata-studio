@@ -20,6 +20,7 @@ import {
   computeLoraDiff,
   detectSecondPass,
   displayLoraName,
+  findMissingLoras,
   injectWorkflow,
   isApiWorkflow,
   roundWeight,
@@ -36,7 +37,9 @@ import {
   buildPipelineSnapshot,
   ComfyLiveTracker,
   extractHistoryDurationMs,
+  extractHistoryErrorMessage,
   extractHistoryNodeOutputs,
+  extractNodeImages,
   extractOrderedNodes,
   mergeNodeOutputs,
   type LivePromptTrack,
@@ -266,6 +269,12 @@ async function submitSingleRun(opts: {
     w: roundWeight(r.w),
     on: Boolean(r.on),
   }));
+  if (availableLoras.length > 0 && wf.analysis.loraNodeInfo.strategy !== 'none') {
+    const missing = findMissingLoras(rows, availableLoras);
+    if (missing.length > 0) {
+      throw new Error(`当前启用的 LoRA 在本地 ComfyUI 中不存在（请关闭或移除后再跑图）：${missing.join('、')}`);
+    }
+  }
   const presetName = opts.presetName ?? store.state.draft.presetName;
   const lockSeed = opts.lockSeed ?? store.state.draft.lockSeed;
   const prompt = opts.prompt ?? store.state.draft.prompt;
@@ -385,9 +394,10 @@ async function pollSingleRun(runId: string): Promise<RunRecord> {
   }
 
   const statusStr = String(hist?.status?.status_str || '');
-  if (statusStr === 'error') {
+  const histErr = extractHistoryErrorMessage(hist);
+  if (statusStr === 'error' || histErr) {
     run.status = 'error';
-    run.error = liveTrack?.errorMessage || 'ComfyUI 执行出错，请查看后端日志';
+    run.error = histErr || liveTrack?.errorMessage || 'ComfyUI 执行出错，请查看后端日志';
     run.durationMs = computeRunDurationMs(run, hist, liveTrack);
     store.save();
     return run;
@@ -396,15 +406,12 @@ async function pollSingleRun(runId: string): Promise<RunRecord> {
   const outputs = hist?.outputs && typeof hist.outputs === 'object' ? hist.outputs : {};
   let pickedImg: { filename: string; subfolder: string; type: string } | null = null;
   for (const out of Object.values(outputs) as any[]) {
-    if (Array.isArray(out?.images) && out.images.length > 0) {
+    const imgs = extractNodeImages(out);
+    if (imgs.length > 0) {
       // Prefer "output" type over "temp" previews
-      const realOut = out.images.find((i: any) => i.type === 'output') || out.images[0];
+      const realOut = imgs.find((i) => i.type === 'output') || imgs[0];
       if (realOut?.filename) {
-        pickedImg = {
-          filename: String(realOut.filename),
-          subfolder: String(realOut.subfolder || ''),
-          type: String(realOut.type || 'output'),
-        };
+        pickedImg = realOut;
         if (realOut.type === 'output') break;
       }
     }
@@ -413,6 +420,7 @@ async function pollSingleRun(runId: string): Promise<RunRecord> {
   if (pickedImg) {
     run.comfyImage = pickedImg;
     run.status = 'completed';
+    run.error = undefined;
     run.durationMs = computeRunDurationMs(run, hist, liveTrack);
     try {
       const fetched = await comfy.fetchImageBuffer(store.state.comfyUrl, pickedImg);
@@ -432,6 +440,7 @@ async function pollSingleRun(runId: string): Promise<RunRecord> {
     store.save();
   } else if (hist?.status?.completed) {
     run.status = 'completed';
+    run.error = 'ComfyUI 已完成但未返回图片输出（可能命中全缓存、保存节点被跳过或使用了非标准输出节点，请点「流程」核查）';
     run.durationMs = computeRunDurationMs(run, hist, liveTrack);
     store.save();
   }

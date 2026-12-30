@@ -158,16 +158,48 @@ function dedupeImages(list: ComfyImageRef[]): ComfyImageRef[] {
   return out;
 }
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+
+export function extractNodeImages(nodeOut: any): ComfyImageRef[] {
+  if (!nodeOut || typeof nodeOut !== 'object') return [];
+  const raw: ComfyImageRef[] = [];
+  if (Array.isArray(nodeOut.images)) raw.push(...nodeOut.images);
+  if (Array.isArray(nodeOut.ui?.images)) raw.push(...nodeOut.ui.images);
+  if (Array.isArray(nodeOut.gifs)) {
+    for (const g of nodeOut.gifs) {
+      if (g?.filename && IMAGE_EXT_RE.test(String(g.filename))) {
+        raw.push(g);
+      }
+    }
+  }
+  return dedupeImages(raw);
+}
+
 export function extractHistoryNodeOutputs(hist: any): Record<string, ComfyImageRef[]> {
   const result: Record<string, ComfyImageRef[]> = {};
   const outputs = hist?.outputs;
   if (!outputs || typeof outputs !== 'object') return result;
   for (const [nodeId, nodeOut] of Object.entries(outputs) as Array<[string, any]>) {
-    if (!Array.isArray(nodeOut?.images) || nodeOut.images.length === 0) continue;
-    const cleaned = dedupeImages(nodeOut.images);
+    const cleaned = extractNodeImages(nodeOut);
     if (cleaned.length > 0) result[nodeId] = cleaned;
   }
   return result;
+}
+
+export function extractHistoryErrorMessage(hist: any): string | null {
+  const messages = hist?.status?.messages;
+  if (!Array.isArray(messages)) return null;
+  for (const entry of messages) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    if (entry[0] !== 'execution_error') continue;
+    const payload = entry[1] || {};
+    const nid = payload.node_id !== undefined && payload.node_id !== null ? `#${payload.node_id}` : '';
+    const ntype = payload.node_type ? String(payload.node_type) : '';
+    const exc = String(payload.exception_message || payload.message || '节点执行错误').trim();
+    const prefix = [nid, ntype].filter(Boolean).join(' ');
+    return prefix ? `[${prefix}] ${exc}` : exc;
+  }
+  return null;
 }
 
 export function extractHistoryDurationMs(hist: any): number | null {

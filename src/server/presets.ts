@@ -25,23 +25,8 @@ function starterPresets(): PresetLibrary {
     recent: [],
     presets: [
       {
-        n: '日系通透插画（Krea2）',
-        rows: [
-          { id: 'Krea_2_in_real_krea2_3320272_epoch_20.safetensors', w: 1.0, on: true },
-          { id: 'Mrpopo anime full potential.safetensors', w: 0.8, on: true },
-          { id: 'krea2-masterpieces-v51.safetensors', w: 0.7, on: true },
-          { id: 'light_c1-st7000.safetensors', w: 0.4, on: true },
-          { id: 'zy_Cinematic_Shot_K2.safetensors', w: 0.4, on: true },
-        ],
-      },
-      {
-        n: '平面设计海报（Krea2）',
-        rows: [
-          { id: 'Krea_2_in_real_krea2_3320272_epoch_20.safetensors', w: 0.8, on: true },
-          { id: 'Mrpopo anime full potential.safetensors', w: 0.9, on: true },
-          { id: 'krea2-masterpieces-v51.safetensors', w: 0.6, on: true },
-          { id: 'KREA_MIDJ_1.safetensors', w: 0.45, on: true },
-        ],
+        n: '默认空白预设',
+        rows: [],
       },
     ],
   };

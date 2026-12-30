@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import esbuild from 'esbuild';
 
@@ -546,6 +547,86 @@ try {
     assert.equal(fast.skippedSecondPass, true);
     assert.equal(fast.modifiedApi['8']?._meta?.strata_skipped_second_pass, true, 'Primary sampler must carry strata_skipped_second_pass marker');
     console.log('PASS: pruneSecondPass metadata marker');
+  }
+
+  // 11. findMissingLoras + injectable-model slash inference & multi-sampler wiring
+  {
+    const avail = ['style/Demo_A.safetensors', 'char/Hero_B.safetensors'];
+    const missing = wf.findMissingLoras(
+      [
+        { id: 'STYLE/demo_a.safetensors', w: 0.8, on: true },
+        { id: 'Hero_B', w: 0.5, on: true },
+        { id: 'missing_on.safetensors', w: 0.7, on: true },
+        { id: 'missing_off.safetensors', w: 0.7, on: false },
+        { id: 'missing_zero.safetensors', w: 0, on: true },
+      ],
+      avail,
+    );
+    assert.deepEqual(missing, ['missing_on'], 'Only enabled non-zero missing LoRAs should be flagged');
+
+    const subGraph = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'models/base.safetensors' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'clip/t5.safetensors' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'vae/main.safetensors' } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: 'hi' } },
+      '691:1240': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['5', 0], negative: ['5', 0], seed: 1 } },
+      '691:1241': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['5', 0], negative: ['5', 0], seed: 2 } },
+      '9': { class_type: 'VAEDecode', inputs: { samples: ['691:1240', 0], vae: ['3', 0] } },
+      '10': { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'out' } },
+    };
+    const subAn = wf.analyzeWorkflow(subGraph);
+    assert.equal(subAn.loraNodeInfo.strategy, 'injectable-model');
+    assert.equal(subAn.loraNodeInfo.useBackslash, false, 'Forward-slash graph loaders must keep forward slashes');
+    assert.equal(subAn.loraNodeInfo.downstreamModelConsumers.length, 2, 'Shared upstream model link should wire all matching samplers');
+    const subInj = wf.injectWorkflow(subGraph, subAn, {
+      rows: [{ id: 'style/Demo_A.safetensors', w: 0.6, on: true }],
+      availableLoras: avail,
+      seed: 42,
+      lockSeed: true,
+    });
+    assert.equal(subInj.modifiedApi['strata_lora_1'].inputs.lora_name, 'style/Demo_A.safetensors');
+    assert.deepEqual(subInj.modifiedApi['691:1240'].inputs.model, ['strata_lora_1', 0]);
+    assert.deepEqual(subInj.modifiedApi['691:1241'].inputs.model, ['strata_lora_1', 0]);
+    console.log('PASS: findMissingLoras & injectable-model slash/multi-sampler fix');
+  }
+
+  // 12. tracker error & broader image output extraction
+  {
+    const tMod = path.resolve('.tmp-test-tracker-diag.mjs');
+    await esbuild.build({
+      entryPoints: [path.resolve('src/server/tracker.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: tMod,
+      logLevel: 'silent',
+    });
+    try {
+      const tracker = await import(pathToFileURL(tMod).href + '?t=' + Date.now());
+      const errMsg = tracker.extractHistoryErrorMessage({
+        status: {
+          status_str: 'error',
+          messages: [
+            ['execution_start', { timestamp: 100 }],
+            ['execution_error', { node_id: '691:1240', node_type: 'LoraLoaderModelOnly', exception_message: 'File not found: foo.safetensors' }],
+          ],
+        },
+      });
+      assert.equal(errMsg, '[#691:1240 LoraLoaderModelOnly] File not found: foo.safetensors');
+      const outs = tracker.extractHistoryNodeOutputs({
+        outputs: {
+          '10': { ui: { images: [{ filename: 'nested.png', subfolder: '', type: 'output' }] } },
+          '11': { gifs: [{ filename: 'anim.webp', subfolder: 'sub', type: 'output' }, { filename: 'vid.mp4', subfolder: '', type: 'output' }] },
+        },
+      });
+      assert.equal(outs['10']?.length, 1);
+      assert.equal(outs['10'][0].filename, 'nested.png');
+      assert.equal(outs['11']?.length, 1);
+      assert.equal(outs['11'][0].filename, 'anim.webp');
+      console.log('PASS: tracker execution_error & ui.images/gifs extraction');
+    } finally {
+      if (fs.existsSync(tMod)) fs.unlinkSync(tMod);
+    }
   }
 
   console.log('ALL WORKFLOW TESTS PASSED');

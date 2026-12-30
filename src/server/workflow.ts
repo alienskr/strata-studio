@@ -557,19 +557,31 @@ export function analyzeWorkflow(api: Record<string, any>): WorkflowAnalysis {
     }));
     presetName = '工作流 LoRA 链';
   } else {
-    // Injectable fallback: locate first sampler node's direct `model` link
+    // Injectable fallback: locate primary samplers sharing the same direct `model` link
+    let pickedRef: [string, number] | null = null;
+    const consumers: Array<{ nodeId: string; inputKey: string }> = [];
     for (const sid of samplerIds) {
       const mRef = api[sid]?.inputs?.model;
-      if (isLink(mRef)) {
-        loraNodeInfo = {
-          strategy: 'injectable-model',
-          upstreamModelRef: [String(mRef[0]), mRef[1]],
-          downstreamModelConsumers: [{ nodeId: sid, inputKey: 'model' }],
-          useBackslash: true,
-          label: `可注入模型链 → #${sid}`,
-        };
-        break;
+      if (!isLink(mRef)) continue;
+      const candRef: [string, number] = [String(mRef[0]), mRef[1]];
+      if (!pickedRef) {
+        pickedRef = candRef;
+        consumers.push({ nodeId: sid, inputKey: 'model' });
+      } else if (candRef[0] === pickedRef[0] && candRef[1] === pickedRef[1]) {
+        consumers.push({ nodeId: sid, inputKey: 'model' });
       }
+    }
+    if (pickedRef && consumers.length > 0) {
+      const targetLabel = consumers.length > 1
+        ? `#${consumers[0].nodeId} 等 ${consumers.length} 处`
+        : `#${consumers[0].nodeId}`;
+      loraNodeInfo = {
+        strategy: 'injectable-model',
+        upstreamModelRef: pickedRef,
+        downstreamModelConsumers: consumers,
+        useBackslash: inferGraphUseBackslash(api),
+        label: `可注入模型链 → ${targetLabel}`,
+      };
     }
   }
 
@@ -592,15 +604,68 @@ export function analyzeWorkflow(api: Record<string, any>): WorkflowAnalysis {
   };
 }
 
+function inferGraphUseBackslash(api: Record<string, any>): boolean {
+  const keys = ['lora_name', 'unet_name', 'ckpt_name', 'vae_name', 'clip_name'];
+  let sawForward = false;
+  for (const node of Object.values(api)) {
+    const inp = node?.inputs;
+    if (!inp || typeof inp !== 'object') continue;
+    for (const k of keys) {
+      const v = inp[k];
+      if (typeof v !== 'string') continue;
+      if (v.includes('\\')) return true;
+      if (v.includes('/')) sawForward = true;
+    }
+  }
+  if (sawForward) return false;
+  return process.platform === 'win32';
+}
+
+export function matchAvailableLora(id: string, availableLoras?: string[]): string | null {
+  if (!availableLoras || availableLoras.length === 0) return null;
+  const norm = id.replace(/\\/g, '/');
+  const normLow = norm.toLowerCase();
+  const stemLow = stripExt(norm).toLowerCase();
+  const baseLow = displayLoraName(norm).toLowerCase();
+
+  let exactHit: string | null = null;
+  let stemHit: string | null = null;
+  let baseHit: string | null = null;
+
+  for (const raw of availableLoras) {
+    const cand = raw.replace(/\\/g, '/');
+    const candLow = cand.toLowerCase();
+    if (candLow === normLow) {
+      exactHit = cand;
+      break;
+    }
+    if (!stemHit && stripExt(cand).toLowerCase() === stemLow) stemHit = cand;
+    if (!baseHit && displayLoraName(cand).toLowerCase() === baseLow) baseHit = cand;
+  }
+  return exactHit || stemHit || baseHit || null;
+}
+
+export function findMissingLoras(rows: LoraRow[], availableLoras?: string[]): string[] {
+  if (!availableLoras || availableLoras.length === 0) return [];
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!r || !r.on || r.w === 0 || !r.id || !r.id.trim()) continue;
+    if (!matchAvailableLora(r.id, availableLoras)) {
+      const label = displayLoraName(r.id) || r.id;
+      if (!seen.has(label)) {
+        seen.add(label);
+        missing.push(label);
+      }
+    }
+  }
+  return missing;
+}
+
 function resolveLoraPath(id: string, availableLoras?: string[], useBackslash?: boolean): string {
   const norm = id.replace(/\\/g, '/');
-  if (availableLoras && availableLoras.length > 0) {
-    const exact = availableLoras.find((f) => f === norm);
-    if (exact) return useBackslash ? exact.replace(/\//g, '\\') : exact;
-    const stem = stripExt(norm);
-    const byStem = availableLoras.find((f) => stripExt(f) === stem || displayLoraName(f) === displayLoraName(norm));
-    if (byStem) return useBackslash ? byStem.replace(/\//g, '\\') : byStem;
-  }
+  const matched = matchAvailableLora(norm, availableLoras);
+  if (matched) return useBackslash ? matched.replace(/\//g, '\\') : matched;
   return useBackslash ? norm.replace(/\//g, '\\') : norm;
 }
 

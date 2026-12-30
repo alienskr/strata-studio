@@ -1562,6 +1562,17 @@ function renderPresets() {
   renderAttachButtons();
 }
 
+function isLoraMissingLocally(id: string): boolean {
+  if (!state.online || state.loras.length === 0) return false;
+  const n = norm(id).toLowerCase();
+  const stem = n.replace(/\.[^/.]+$/, '');
+  const base = displayName(id).toLowerCase();
+  return !state.loras.some((raw) => {
+    const c = norm(raw).toLowerCase();
+    return c === n || c.replace(/\.[^/.]+$/, '') === stem || displayName(raw).toLowerCase() === base;
+  });
+}
+
 function renderStack(animateNew = false) {
   const container = $('stack-list');
   const rows = state.draft.rows;
@@ -1574,13 +1585,20 @@ function renderStack(animateNew = false) {
     container.innerHTML = rows
       .map((r, idx) => {
         const isSweep = state.draft.sweepTargetId === r.id;
+        const missing = isLoraMissingLocally(r.id);
+        const missingBadge = missing
+          ? `<span class="row-missing-badge" title="本地 ComfyUI 未找到该 LoRA 文件，启用时无法出图">本地缺失</span>`
+          : '';
         return `
-        <div class="stack-row ${r.on ? 'enabled' : 'disabled'}" data-idx="${idx}" data-id="${esc(norm(r.id))}" role="listitem">
+        <div class="stack-row ${r.on ? 'enabled' : 'disabled'}${missing ? ' is-missing' : ''}" data-idx="${idx}" data-id="${esc(norm(r.id))}" role="listitem">
           <div class="row-top">
             <span class="row-idx">${pad2(idx + 1)}</span>
             <button class="row-toggle ${r.on ? 'on' : ''}" data-act="toggle" data-idx="${idx}" type="button" title="启用 / 禁用">${r.on ? 'ON' : 'OFF'}</button>
             <div class="row-name-wrap">
-              <div class="row-name" title="${esc(r.id)}">${esc(displayName(r.id))}</div>
+              <div class="row-name-line">
+                <div class="row-name" title="${esc(r.id)}">${esc(displayName(r.id))}</div>
+                ${missingBadge}
+              </div>
               <div class="row-dir">${esc(folderOf(r.id))}</div>
             </div>
             <button class="mini-btn ${isSweep ? 'sweep-active' : ''}" data-act="sweep" data-idx="${idx}" type="button" title="设为权重扫描目标">扫</button>
@@ -1654,6 +1672,7 @@ function runCardSignature(r: RunRecord): string {
     r.isBaseline ? 1 : 0,
     r.sweepValue ?? '',
     (r.diffSummary || []).join('|'),
+    r.error || '',
     cardThumbCache.get(`run:${r.id}`) ? 1 : 0,
     state.activeWorkflow.hasSecondPass ? 1 : 0,
     canAttachToChat ? 1 : 0,
@@ -1690,6 +1709,9 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
     ? `<button class="ef-btn go" data-ract="fullpass" data-id="${esc(r.id)}" type="button" title="用相同种子与 LoRA 跑完整二采放大">二采精出</button>`
     : '';
   const diffs = (r.diffSummary || []).slice(0, 3).map((d) => `<span class="diff-tag" title="${esc(d)}">${esc(d)}</span>`).join('');
+  const errNote = r.error
+    ? `<div class="run-error-note" title="${esc(r.error)}">${esc(r.error)}</div>`
+    : '';
   const isAttached = attachedRunIds.has(r.id) && canAttachToChat;
   const attachBtn = r.hasImage
     ? `<button class="ef-btn${isAttached ? ' is-attached' : ''}" data-ract="attach" data-id="${esc(r.id)}" type="button" title="${IS_WEB_MODE ? '复制该对比图与 LoRA 参数到剪贴板' : (canAttachToChat ? (isAttached ? '点击从聊天框移除此对比图' : '将该对比图与 LoRA 参数附带到聊天输入框') : '当前为全局视图，点击复制对比图信息（从对话右侧面板打开可直接附带）')}">${IS_WEB_MODE ? '复制' : (isAttached ? '已附带' : '附带')}</button>`
@@ -1714,6 +1736,7 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
       <div class="run-title" title="${esc(r.presetName)}">${esc(r.presetName)}</div>
       <div class="fields">${r.seed} │ ${durText}</div>
       <div class="run-diffs">${diffs}</div>
+      ${errNote}
       <div class="run-actions">
         <button class="ef-btn grow" data-ract="restore" data-id="${esc(r.id)}" type="button">恢复</button>
         ${fullPassBtn}

@@ -1467,12 +1467,33 @@ body.is-resizing .stack-row {
 .row-toggle:active { transform: scale(0.95); }
 
 .row-name-wrap { flex: 1; min-width: 0; }
+.row-name-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 .row-name {
   font-size: 12px;
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+.row-missing-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 16px;
+  font-family: var(--ef-font-ui);
+  font-size: 9px;
+  font-weight: 800;
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+}
+.stack-row.is-missing.enabled {
+  background: color-mix(in srgb, var(--ef-signal) 8%, var(--ef-panel));
 }
 .row-dir {
   font-family: var(--ef-font-ui);
@@ -3089,6 +3110,20 @@ body.is-resizing .stack-row {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
+}
+.run-error-note {
+  padding: 4px 6px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ef-ink);
+  background: color-mix(in srgb, var(--ef-signal) 14%, var(--ef-paper));
+  border: 1px solid var(--ef-rule);
+  border-left: 3px solid var(--ef-signal);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .diff-tag {
   font-family: var(--ef-font-ui);
