@@ -52,9 +52,24 @@ if (fs.existsSync(fontPath)) {
 }`;
 }
 
+// 3b. Inline Endfield contour SVGs as base64 data URIs
+function readContourDataUri(name) {
+  const p = path.join(ROOT, 'assets', 'contours', name);
+  if (!fs.existsSync(p)) {
+    throw new Error(`Missing contour SVG asset: ${p}`);
+  }
+  const b64 = fs.readFileSync(p).toString('base64');
+  return `data:image/svg+xml;base64,${b64}`;
+}
+const contourADataUri = readContourDataUri('contour-a.svg');
+const contourBDataUri = readContourDataUri('contour-b.svg');
+
 // 4. Assemble single-file dist/app.html
 const rawCss = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'styles.css'), 'utf-8');
-const fullCss = rawCss.replace('/*__FONT_FACE__*/', fontFaceCss);
+const fullCss = rawCss
+  .replace('/*__FONT_FACE__*/', () => fontFaceCss)
+  .replace('/*__CONTOUR_A__*/', () => contourADataUri)
+  .replace('/*__CONTOUR_B__*/', () => contourBDataUri);
 const template = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'template.html'), 'utf-8');
 const safeJs = inlineJs.replace(/<\/script>/gi, '<\\/script>');
 const buildId = crypto
