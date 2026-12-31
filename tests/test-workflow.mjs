@@ -186,14 +186,42 @@ try {
       seed: 987654321,
       lockSeed: true,
       prompt: 'TEST PROMPT KREA2',
+      loraUseBackslash: false,
     });
     assert.equal(usedSeed, 987654321);
     assert.equal(modifiedApi['91'].inputs.seed, 987654321);
     assert.equal(modifiedApi['86'].inputs.positive, 'TEST PROMPT KREA2');
-    assert.equal(modifiedApi['130'].inputs.loras.__value__.length, 3);
-    assert.equal(modifiedApi['130'].inputs.text, '<lora:style_a:0.95> <lora:style_b:0.75>');
+    // Universal native bypass: #130 cleared to passthrough, active LoRAs spliced as native LoraLoader nodes
+    assert.equal(modifiedApi['130'].inputs.loras.__value__.length, 0);
+    assert.equal(modifiedApi['130'].inputs.text, '');
+    assert.equal(modifiedApi['strata_lora_1'].class_type, 'LoraLoader');
+    assert.equal(modifiedApi['strata_lora_1'].inputs.lora_name, 'style_a.safetensors');
+    assert.equal(modifiedApi['strata_lora_1'].inputs.strength_model, 0.95);
+    assert.equal(modifiedApi['strata_lora_2'].class_type, 'LoraLoader');
+    assert.equal(modifiedApi['strata_lora_2'].inputs.lora_name, 'style_b.safetensors');
+    assert.equal(modifiedApi['strata_lora_2'].inputs.strength_model, 0.75);
+    assert.deepEqual(modifiedApi['79'].inputs.model, ['strata_lora_2', 0]);
+    assert.deepEqual(modifiedApi['83'].inputs.model, ['strata_lora_2', 0]);
+    assert.deepEqual(modifiedApi['86'].inputs.clip, ['strata_lora_2', 1]);
     assert.notEqual(raw['86'].inputs.positive, 'TEST PROMPT KREA2');
-    console.log('PASS: Krea2 (LoraManager #130)');
+
+    // Round-trip re-capture & re-inject must fold bypass chain back into #130 without stacking
+    const rtAn = wf.analyzeWorkflow(modifiedApi);
+    assert.equal(rtAn.loraSlots?.length, 1, 'Round-trip must fold native bypass chain into #130');
+    assert.equal(rtAn.loraNodeInfo.nodeId, '130');
+    assert.equal(rtAn.rows.length, 2);
+    assert.deepEqual(rtAn.loraNodeInfo.bypassChainNodeIds, ['strata_lora_1', 'strata_lora_2']);
+    const rtInj = wf.injectWorkflow(modifiedApi, rtAn, {
+      rows: [{ id: 'style_x.safetensors', w: 0.6, on: true }],
+      seed: 123,
+      lockSeed: true,
+      loraUseBackslash: false,
+    });
+    assert.equal(rtInj.modifiedApi['strata_lora_1'].inputs.lora_name, 'style_x.safetensors');
+    assert.equal(rtInj.modifiedApi['strata_lora_2'], undefined, 'Old bypass node must be removed on re-inject');
+    assert.deepEqual(rtInj.modifiedApi['79'].inputs.model, ['strata_lora_1', 0]);
+    assert.deepEqual(rtInj.modifiedApi['86'].inputs.clip, ['strata_lora_1', 1]);
+    console.log('PASS: Krea2 (LoraManager #130 -> native LoraLoader bypass + round-trip)');
   }
 
   // 2. K_moss (HanaLoRAManager #99, prompt #5)
@@ -210,13 +238,17 @@ try {
       seed: 424242,
       lockSeed: true,
       prompt: 'TEST PROMPT MOSS',
+      loraUseBackslash: false,
     });
     const stack = JSON.parse(modifiedApi['99'].inputs.stack);
-    assert.equal(stack.n, 'TestMoss');
-    assert.equal(stack.rows[0].w, 0.65);
+    assert.equal(stack.rows.length, 0, 'HanaLoRAManager should be cleared to passthrough');
+    assert.equal(modifiedApi['strata_lora_1'].class_type, 'LoraLoader');
+    assert.equal(modifiedApi['strata_lora_1'].inputs.lora_name, 'Moss/test.safetensors');
+    assert.equal(modifiedApi['strata_lora_1'].inputs.strength_model, 0.65);
+    assert.deepEqual(modifiedApi['5'].inputs.clip, ['strata_lora_1', 1]);
     assert.equal(modifiedApi['5'].inputs.text, 'TEST PROMPT MOSS');
     assert.equal(usedSeed, 424242);
-    console.log('PASS: K_moss (HanaLoRAManager #99)');
+    console.log('PASS: K_moss (HanaLoRAManager #99 -> native LoraLoader bypass)');
   }
 
   // 3. Chain LoRA workflow (400 -> 401 -> fastlora, seed #32)
@@ -693,7 +725,7 @@ try {
     assert.equal(dsAn.canMergeSlots, true);
     assert.equal(dsAn.rows.length, 2);
 
-    // Slot mode: edit #35 only, keep #12 intact (or updated via slotRows)
+    // Slot mode: edit #35 only, keep #12 intact (both cleared to passthrough, native LoraLoader chains spliced)
     const slotInj = wf.injectWorkflow(dualSerial, dsAn, {
       loraMode: 'slot',
       activeLoraSlotId: 'node:35',
@@ -704,11 +736,25 @@ try {
       },
       seed: 100,
       lockSeed: true,
+      loraUseBackslash: false,
     });
-    assert.equal(slotInj.modifiedApi['12'].inputs.text, '<lora:char_a:0.85>');
-    assert.equal(slotInj.modifiedApi['35'].inputs.text, '<lora:style_c:0.50>');
+    assert.equal(slotInj.modifiedApi['12'].inputs.text, '');
+    assert.equal(slotInj.modifiedApi['35'].inputs.text, '');
+    const slot12Chain = Object.values(slotInj.modifiedApi).filter((n) => n?._meta?.strata_native_bypass_for === '12');
+    const slot35Chain = Object.values(slotInj.modifiedApi).filter((n) => n?._meta?.strata_native_bypass_for === '35');
+    assert.equal(slot12Chain.length, 1);
+    assert.equal(slot12Chain[0].inputs.lora_name, 'char_a.safetensors');
+    assert.equal(slot12Chain[0].inputs.strength_model, 0.85);
+    assert.equal(slot35Chain.length, 1);
+    assert.equal(slot35Chain[0].inputs.lora_name, 'style_c.safetensors');
+    assert.equal(slot35Chain[0].inputs.strength_model, 0.5);
+    // Round-trip on slot-mode output must still see exactly 2 slots (node:12, node:35)
+    const dsRt = wf.analyzeWorkflow(slotInj.modifiedApi);
+    assert.equal(dsRt.loraSlots?.length, 2, 'Round-trip dual slot output must preserve 2 slots');
+    assert.equal(dsRt.loraSlots[0].slotId, 'node:12');
+    assert.equal(dsRt.loraSlots[1].slotId, 'node:35');
 
-    // Merged mode: write combined stack to #35, clear #12 to avoid double application
+    // Merged mode: write combined native chain after #35, clear #12 with no chain
     const mergedInj = wf.injectWorkflow(dualSerial, dsAn, {
       loraMode: 'merged',
       rows: [
@@ -717,10 +763,18 @@ try {
       ],
       seed: 100,
       lockSeed: true,
+      loraUseBackslash: false,
     });
     assert.equal(mergedInj.modifiedApi['12'].inputs.text, '');
     assert.equal(mergedInj.modifiedApi['12'].inputs.loras.__value__.length, 0);
-    assert.equal(mergedInj.modifiedApi['35'].inputs.text, '<lora:char_a:0.90> <lora:style_c:0.50>');
+    assert.equal(mergedInj.modifiedApi['35'].inputs.text, '');
+    assert.equal(mergedInj.modifiedApi['35'].inputs.loras.__value__.length, 0);
+    const merged12Chain = Object.values(mergedInj.modifiedApi).filter((n) => n?._meta?.strata_native_bypass_for === '12');
+    const merged35Chain = Object.values(mergedInj.modifiedApi).filter((n) => n?._meta?.strata_native_bypass_for === '35');
+    assert.equal(merged12Chain.length, 0, 'Upstream slot must have no native chain in merged mode');
+    assert.equal(merged35Chain.length, 2, 'Primary slot must hold the 2 merged native loaders');
+    assert.equal(merged35Chain[0].inputs.lora_name, 'char_a.safetensors');
+    assert.equal(merged35Chain[1].inputs.lora_name, 'style_c.safetensors');
 
     // Mixed serial: Power Lora Loader -> HanaLoRAManager
     const mixedSerial = {
@@ -758,10 +812,13 @@ try {
       rows: mxAn.rows,
       seed: 2,
       lockSeed: true,
+      loraUseBackslash: false,
     });
     assert.equal(mxMerged.modifiedApi['12'].inputs.lora_1, undefined, 'Upstream Power Lora Loader should be cleared in merged mode');
     const mxStack = JSON.parse(mxMerged.modifiedApi['35'].inputs.stack);
-    assert.equal(mxStack.rows.length, 2);
+    assert.equal(mxStack.rows.length, 0, 'Primary HanaLoRAManager should be cleared to passthrough');
+    const mxChain = Object.values(mxMerged.modifiedApi).filter((n) => n?._meta?.strata_native_bypass_for === '35');
+    assert.equal(mxChain.length, 2, 'Primary HanaLoRAManager should have 2 native loaders spliced downstream');
 
     // Branched (non-serial) dual managers
     const branched = {

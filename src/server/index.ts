@@ -372,6 +372,7 @@ async function submitSingleRun(opts: {
     prompt: wf.analysis.promptNodeInfo ? prompt : undefined,
     negativePrompt: wf.analysis.negativePromptNodeInfo ? negativePrompt : undefined,
     availableLoras,
+    loraUseBackslash: comfy.getLoraUseBackslash() ?? undefined,
     skipSecondPass,
   });
 

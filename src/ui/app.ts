@@ -268,6 +268,7 @@ interface DropdownOption {
   value: string;
   label: string;
   meta?: string;
+  deletable?: boolean;
 }
 interface SourceHistoryItem {
   promptId: string;
@@ -348,11 +349,19 @@ class EfDropdown {
   private activeIdx = -1;
   private isOpen = false;
   private closeTimer: number | null = null;
+  private confirmDelValue: string | null = null;
+  private confirmDelTimer: number | null = null;
   private onChange?: (val: string) => void;
+  private onDelete?: (val: string) => Promise<void> | void;
 
-  constructor(host: HTMLElement, onChange?: (val: string) => void) {
+  constructor(
+    host: HTMLElement,
+    onChange?: (val: string) => void,
+    onDelete?: (val: string) => Promise<void> | void,
+  ) {
     this.host = host;
     this.onChange = onChange;
+    this.onDelete = onDelete;
     this.host.innerHTML = `
       <button class="ef-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
         <span class="ef-dd-label">—</span>
@@ -387,7 +396,38 @@ class EfDropdown {
       }
     });
 
-    this.menuEl.addEventListener('click', (e) => {
+    this.menuEl.addEventListener('click', async (e) => {
+      const delBtn = (e.target as HTMLElement).closest('button[data-dd-del]') as HTMLButtonElement | null;
+      if (delBtn) {
+        e.stopPropagation();
+        e.preventDefault();
+        const val = delBtn.dataset.ddDel ?? '';
+        if (this.confirmDelValue !== val) {
+          this.resetDeleteConfirm();
+          this.confirmDelValue = val;
+          delBtn.classList.add('is-confirming');
+          delBtn.textContent = '确认删除';
+          delBtn.title = '再次点击确认删除';
+          this.confirmDelTimer = window.setTimeout(() => this.resetDeleteConfirm(), 3500);
+          return;
+        }
+        if (this.confirmDelTimer) {
+          clearTimeout(this.confirmDelTimer);
+          this.confirmDelTimer = null;
+        }
+        this.confirmDelValue = null;
+        delBtn.disabled = true;
+        delBtn.textContent = '删除中…';
+        try {
+          await this.onDelete?.(val);
+        } catch {
+          delBtn.disabled = false;
+          delBtn.classList.remove('is-confirming');
+          delBtn.textContent = '删除';
+          delBtn.title = '删除此预设';
+        }
+        return;
+      }
       const opt = (e.target as HTMLElement).closest('.ef-dd-option') as HTMLElement | null;
       if (!opt) return;
       e.stopPropagation();
@@ -406,7 +446,22 @@ class EfDropdown {
     return this.value;
   }
 
+  private resetDeleteConfirm() {
+    if (this.confirmDelTimer) {
+      clearTimeout(this.confirmDelTimer);
+      this.confirmDelTimer = null;
+    }
+    this.confirmDelValue = null;
+    this.menuEl.querySelectorAll('button[data-dd-del].is-confirming').forEach((btn) => {
+      btn.classList.remove('is-confirming');
+      (btn as HTMLButtonElement).disabled = false;
+      btn.textContent = '删除';
+      (btn as HTMLButtonElement).title = '删除此预设';
+    });
+  }
+
   public setOptions(options: DropdownOption[], nextValue?: string) {
+    this.resetDeleteConfirm();
     this.options = options;
     if (nextValue !== undefined) this.value = nextValue;
     else if (!options.some((o) => o.value === this.value)) {
@@ -443,9 +498,14 @@ class EfDropdown {
         const sel = o.value === this.value;
         const act = i === this.activeIdx;
         const meta = o.meta ? `<span class="ef-dd-option-meta">${esc(o.meta)}</span>` : '';
+        const isConfirming = Boolean(o.deletable && this.confirmDelValue === o.value);
+        const delBtn = o.deletable
+          ? `<button class="ef-btn danger ef-dd-del${isConfirming ? ' is-confirming' : ''}" type="button" data-dd-del="${esc(o.value)}" title="${isConfirming ? '再次点击确认删除' : '删除此预设'}">${isConfirming ? '确认删除' : '删除'}</button>`
+          : '';
         return `<li class="ef-dd-option${sel ? ' is-selected' : ''}${act ? ' is-active' : ''}" role="option" aria-selected="${sel}" data-idx="${i}">
           <span class="ef-dd-option-text" title="${esc(o.label)}">${esc(o.label)}</span>
           ${meta}
+          ${delBtn}
         </li>`;
       })
       .join('');
@@ -510,6 +570,7 @@ class EfDropdown {
   }
 
   public close(immediate = false) {
+    this.resetDeleteConfirm();
     if (!this.isOpen && this.menuEl.classList.contains('hidden')) return;
     this.isOpen = false;
     openDropdowns.delete(this);
@@ -744,6 +805,7 @@ let toastHoldTimer: number | null = null;
 let toastHideTimer: number | null = null;
 let removingRow = false;
 let nameDialogMode: 'saveas' | 'new' = 'saveas';
+let libReplaceIdx: number | null = null;
 let exemplarSourceRunId: string | null = null;
 let exemplarUploadDataUri: string | null = null;
 let exemplarUploadFileName: string | null = null;
@@ -2051,11 +2113,12 @@ function renderStatus() {
 
 function renderPresets() {
   const options: DropdownOption[] = [
-    { value: '-1', label: `当前：${state.draft.presetName || '未命名'}` },
+    { value: '-1', label: `当前：${state.draft.presetName || '未命名'}`, deletable: false },
     ...state.presets.presets.map((p, idx) => ({
       value: String(idx),
       label: p.n,
       meta: `${p.rows.filter((r) => r.on).length} ON`,
+      deletable: true,
     })),
   ];
   ddPreset.setOptions(options, String(state.selectedPresetIdx));
@@ -2063,6 +2126,28 @@ function renderPresets() {
   $('btn-preset-del').toggleAttribute('disabled', state.selectedPresetIdx < 0);
   recomputePresetDirty();
   renderAttachButtons();
+}
+
+async function deletePresetByIndex(idx: number) {
+  if (idx < 0 || idx >= state.presets.presets.length) return;
+  const prevSelected = state.selectedPresetIdx;
+  const removed = state.presets.presets.splice(idx, 1)[0];
+  if (prevSelected === idx) {
+    state.selectedPresetIdx = -1;
+  } else if (prevSelected > idx) {
+    state.selectedPresetIdx = prevSelected - 1;
+  }
+  try {
+    await callTool('app_save_presets', state.presets);
+    renderPresets();
+    showToast(`已删除预设「${removed.n}」`);
+  } catch (err: any) {
+    state.presets.presets.splice(idx, 0, removed);
+    state.selectedPresetIdx = prevSelected;
+    renderPresets();
+    showToast(err?.message || '删除失败');
+    throw err;
+  }
 }
 
 function sameLoraId(a: string, b: string): boolean {
@@ -2109,6 +2194,7 @@ function renderStack(animateNew = false) {
               </div>
               <div class="row-dir">${esc(folderOf(r.id))}</div>
             </div>
+            <button class="mini-btn" data-act="replace" data-idx="${idx}" type="button" title="从模型库原地替换此 LoRA（保留权重与开关状态）">换</button>
             <button class="mini-btn ${isSweep ? 'sweep-active' : ''}" data-act="sweep" data-idx="${idx}" type="button" title="设为权重扫描目标">扫</button>
             <button class="mini-btn" data-act="up" data-idx="${idx}" type="button" title="上移" ${idx === 0 ? 'disabled' : ''}>↑</button>
             <button class="mini-btn" data-act="down" data-idx="${idx}" type="button" title="下移" ${idx === rows.length - 1 ? 'disabled' : ''}>↓</button>
@@ -2728,6 +2814,7 @@ function openDialog(id: string) {
 }
 
 function closeDialog(id: string) {
+  if (id === 'dlg-lib') libReplaceIdx = null;
   const d = $<HTMLDialogElement>(id);
   if (!d.open || d.classList.contains('is-closing')) return;
   openDropdowns.forEach((dd) => dd.close(true));
@@ -2748,6 +2835,19 @@ function closeDialog(id: string) {
 }
 
 function renderLibrary(animate = false) {
+  const replacingRow =
+    libReplaceIdx !== null && state.draft.rows[libReplaceIdx] ? state.draft.rows[libReplaceIdx] : null;
+  const libEyebrow = document.getElementById('lib-dlg-eyebrow');
+  const libTitle = document.getElementById('lib-dlg-title');
+  if (libEyebrow && libTitle) {
+    if (replacingRow && libReplaceIdx !== null) {
+      libEyebrow.textContent = `// REPLACE LORA · #${pad2(libReplaceIdx + 1)}`;
+      libTitle.textContent = `替换 #${pad2(libReplaceIdx + 1)}：${displayName(replacingRow.id)}`;
+    } else {
+      libEyebrow.textContent = '// MODEL LIBRARY';
+      libTitle.textContent = '本地 LoRA 模型库';
+    }
+  }
   const counts = new Map<string, number>();
   for (const l of state.loras) {
     const f = folderOf(l);
@@ -2797,9 +2897,20 @@ function renderLibrary(animate = false) {
       const otherHtml = otherNote ? `<span class="lib-other-slot" title="此 LoRA 已存在于另一槽位">${esc(otherNote)}</span>` : '';
       const cov = coverCache.get(l);
       const covHtml = cov ? `<img src="${cov}" alt="" />` : `<span>LORA</span>`;
-      const actionBtn = added
-        ? `<button class="ef-btn lib-in-stack" data-lib-add="${esc(l)}" data-in-stack="1" type="button" title="点击从当前 LoRA 栈中移除"><span class="lib-lbl-idle">已在栈</span><span class="lib-lbl-hover">移出栈</span></button>`
-        : `<button class="ef-btn go lib-add-btn" data-lib-add="${esc(l)}" data-in-stack="0" type="button">+ 加入</button>`;
+      let actionBtn: string;
+      if (replacingRow) {
+        if (sameLoraId(replacingRow.id, l)) {
+          actionBtn = `<button class="ef-btn lib-in-stack" type="button" disabled title="当前正在替换的 LoRA">当前项</button>`;
+        } else if (state.draft.rows.some((r, rIdx) => rIdx !== libReplaceIdx && sameLoraId(r.id, l))) {
+          actionBtn = `<button class="ef-btn lib-in-stack" type="button" disabled title="该 LoRA 已存在于当前栈的其他位置">已在栈</button>`;
+        } else {
+          actionBtn = `<button class="ef-btn go lib-add-btn" data-lib-replace="${esc(l)}" type="button">替换为它</button>`;
+        }
+      } else {
+        actionBtn = added
+          ? `<button class="ef-btn lib-in-stack" data-lib-add="${esc(l)}" data-in-stack="1" type="button" title="点击从当前 LoRA 栈中移除"><span class="lib-lbl-idle">已在栈</span><span class="lib-lbl-hover">移出栈</span></button>`
+          : `<button class="ef-btn go lib-add-btn" data-lib-add="${esc(l)}" data-in-stack="0" type="button">+ 加入</button>`;
+      }
       return `
       <div class="lib-item">
         <div class="lib-cover" data-cover="${esc(l)}">${covHtml}</div>
@@ -4039,18 +4150,22 @@ function wireEvents() {
   });
 
   // Custom animated dropdowns
-  ddPreset = new EfDropdown($('dd-preset'), (val) => {
-    const idx = Number(val);
-    if (idx < 0 || !state.presets.presets[idx]) return;
-    const p = state.presets.presets[idx];
-    state.selectedPresetIdx = idx;
-    state.draft.presetName = p.n;
-    state.draft.rows = structuredClone(p.rows);
-    syncActiveSlotRows();
-    state.dirty = false;
-    renderAll(true);
-    scheduleSyncDraft();
-  });
+  ddPreset = new EfDropdown(
+    $('dd-preset'),
+    (val) => {
+      const idx = Number(val);
+      if (idx < 0 || !state.presets.presets[idx]) return;
+      const p = state.presets.presets[idx];
+      state.selectedPresetIdx = idx;
+      state.draft.presetName = p.n;
+      state.draft.rows = structuredClone(p.rows);
+      syncActiveSlotRows();
+      state.dirty = false;
+      renderAll(true);
+      scheduleSyncDraft();
+    },
+    (val) => deletePresetByIndex(Number(val)),
+  );
 
   $('lora-slot-chips').addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button.slot-chip') as HTMLButtonElement | null;
@@ -4992,15 +5107,10 @@ function wireEvents() {
   });
 
   $('btn-preset-del').addEventListener('click', async () => {
-    if (state.selectedPresetIdx < 0) return;
-    const removed = state.presets.presets.splice(state.selectedPresetIdx, 1)[0];
-    state.selectedPresetIdx = -1;
     try {
-      await callTool('app_save_presets', state.presets);
-      renderPresets();
-      showToast(`已删除预设「${removed.n}」`);
-    } catch (err: any) {
-      showToast(err?.message || '删除失败');
+      await deletePresetByIndex(state.selectedPresetIdx);
+    } catch {
+      // Toast already shown by deletePresetByIndex
     }
   });
 
@@ -5046,6 +5156,13 @@ function wireEvents() {
       renderStack(false);
       playRowFlip(before);
       scheduleSyncDraft();
+      return;
+    }
+
+    if (act === 'replace') {
+      libReplaceIdx = idx;
+      renderLibrary(true);
+      openDialog('dlg-lib');
       return;
     }
 
@@ -5259,6 +5376,7 @@ function wireEvents() {
 
   // Model library
   $('btn-open-lib').addEventListener('click', () => {
+    libReplaceIdx = null;
     renderLibrary(true);
     openDialog('dlg-lib');
   });
@@ -5313,6 +5431,27 @@ function wireEvents() {
       else state.presets.fav.push(id);
       renderLibrary(false);
       callTool('app_save_presets', state.presets).catch(() => {});
+      return;
+    }
+    const repBtn = (e.target as HTMLElement).closest('button[data-lib-replace]') as HTMLButtonElement | null;
+    if (repBtn) {
+      if (libReplaceIdx === null || !state.draft.rows[libReplaceIdx]) return;
+      const newId = norm(repBtn.dataset.libReplace!);
+      if (state.draft.rows.some((r, rIdx) => rIdx !== libReplaceIdx && sameLoraId(r.id, newId))) {
+        showToast('该 LoRA 已存在于当前栈中');
+        return;
+      }
+      const targetRow = state.draft.rows[libReplaceIdx];
+      const oldId = targetRow.id;
+      targetRow.id = newId;
+      if (state.draft.sweepTargetId && sameLoraId(state.draft.sweepTargetId, oldId)) {
+        state.draft.sweepTargetId = newId;
+      }
+      libReplaceIdx = null;
+      closeDialog('dlg-lib');
+      renderStack(false);
+      scheduleSyncDraft();
+      showToast(`已替换为：${displayName(newId)}（保留权重 ${targetRow.w.toFixed(2)}）`);
       return;
     }
     const addBtn = (e.target as HTMLElement).closest('button[data-lib-add]') as HTMLButtonElement | null;

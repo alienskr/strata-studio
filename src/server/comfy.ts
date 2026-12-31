@@ -50,6 +50,11 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
 
 export class ComfyClient {
   private previewCache = new Map<string, { at: number; map: Map<string, LoraPreviewMeta> }>();
+  private loraUsesBackslash: boolean | null = null;
+
+  public getLoraUseBackslash(): boolean | null {
+    return this.loraUsesBackslash;
+  }
 
   public async checkHealth(baseUrl: string): Promise<ComfyHealth> {
     const url = normalizeUrl(baseUrl);
@@ -82,6 +87,18 @@ export class ComfyClient {
     if (!res.ok) throw new Error(`读取 LoRA 列表失败: HTTP ${res.status}`);
     const list = await res.json();
     if (!Array.isArray(list)) return [];
+    let sawBack = false;
+    let sawFwd = false;
+    for (const raw of list) {
+      const s = String(raw);
+      if (s.includes('\\')) {
+        sawBack = true;
+        break;
+      }
+      if (s.includes('/')) sawFwd = true;
+    }
+    if (sawBack) this.loraUsesBackslash = true;
+    else if (sawFwd) this.loraUsesBackslash = false;
     return list.map((p) => String(p).replace(/\\/g, '/')).sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }
 

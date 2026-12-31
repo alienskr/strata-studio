@@ -31,6 +31,7 @@ export interface LoraNodeInfo {
   strategy: LoraStrategy;
   nodeId?: string;
   chainNodeIds?: string[];
+  bypassChainNodeIds?: string[];
   upstreamModelRef?: [string, number];
   upstreamClipRef?: [string, number] | null;
   downstreamModelConsumers?: Array<{ nodeId: string; inputKey: string }>;
@@ -46,6 +47,7 @@ export interface LoraSlot {
   label: string;
   nodeId?: string;
   chainNodeIds?: string[];
+  bypassChainNodeIds?: string[];
   upstreamModelRef?: [string, number];
   upstreamClipRef?: [string, number] | null;
   downstreamModelConsumers?: Array<{ nodeId: string; inputKey: string }>;

@@ -1304,6 +1304,13 @@ body.is-resizing .stack-row {
   color: var(--ef-ink-2);
   font-variant-numeric: tabular-nums;
 }
+.ef-dd-del {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 7px;
+  font-size: 10px;
+  flex-shrink: 0;
+}
 .ef-dd-option.is-active,
 .ef-dd-option:hover {
   background: var(--ef-paper);
@@ -3816,6 +3823,12 @@ body.is-resizing .stack-row {
   }
   .ef-btn, .ef-chip, .cmd-btn {
     min-height: 32px;
+  }
+  .ef-dd-del {
+    min-height: 26px;
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11px;
   }
   .run-actions .ef-btn, .grb-abort-btn, .grb-detail-btn, .run-thumb-abort, .preset-head-actions .ef-btn {
     min-height: 28px;
