@@ -21,13 +21,14 @@ node "$HOME/.gemini/config/plugins/strata-studio/scripts/install.mjs" --with-pro
 node "$HOME/.gemini/config/plugins/strata-studio/scripts/uninstall.mjs" --purge-data --remove-prompt-craft
 ```
 
-## Features (v0.7.0)
+## Features (v0.7.1)
 
 ### Plugin Version Display & 1-Click Update
-- **Top-bar version badge & update button**: Shows the running version (`v0.7.0`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
+- **Top-bar version badge & update button**: Shows the running version (`v0.7.1`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
 
 ### 01 LORA — Stack, Sweeps, Compare & Gallery
 - **Zero workflow rewiring**: Automatically parses active LoRA nodes from API-format workflows or captured ComfyUI `/history` runs (`HanaLoRAManager`, `Lora Loader (LoraManager)`, `Power Lora Loader (rgthree)`, and chained `LoraLoader` / `LoraLoaderModelOnly` nodes).
+- **Multi-slot LoRA managers**: Detects multiple LoRA manager nodes along the active model path (e.g. separate character and style managers), letting you edit each slot independently without overwriting the others, or switch to a **merged** mode on serial pipelines that writes into the primary node and clears the rest to prevent double application.
 - **Preset sync**: Reads and writes `hana-lora-presets-v1.json` to ComfyUI `/userdata/` when online, with local persistence in `${PLUGIN_DATA}/presets.json`.
 - **Same-seed rerun & single-LoRA weight sweep**: Lock a seed and rerun with adjusted weights, or sweep one LoRA across a weight list (e.g. `0.3, 0.5, 0.7, 0.9`).
 - **Skip second-pass fast compare**: Automatically detects two-pass workflows and lets you skip upscale/refinement passes for fast first-pass comparisons, with 1-click full second-pass rerun.

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   LoraNodeInfo,
   LoraRow,
+  LoraSlot,
   PromptNodeInfo,
   SecondPassInfo,
   SeedNodeInfo,
@@ -473,89 +474,216 @@ export function pruneSecondPass(
   return { pruned: true, removedCount: Math.max(0, beforeCount - Object.keys(api).length) };
 }
 
+function shortenSlotTitle(rawTitle: string, classType: string): string {
+  const cleaned = String(rawTitle || '').trim();
+  if (cleaned) {
+    if (cleaned === 'Lora Loader (LoraManager)') return 'LoraManager';
+    if (cleaned === 'Power Lora Loader (rgthree)') return 'PowerLora';
+    return cleaned.slice(0, 20);
+  }
+  if (classType === 'HanaLoRAManager') return 'HanaLoRAManager';
+  if (classType === 'Lora Loader (LoraManager)') return 'LoraManager';
+  if (classType === 'Power Lora Loader (rgthree)') return 'PowerLora';
+  return classType;
+}
+
+function slotAnchorId(slot: LoraSlot): string | null {
+  return slot.nodeId || slot.chainNodeIds?.[0] || null;
+}
+
 export function analyzeWorkflow(api: Record<string, any>): WorkflowAnalysis {
   const samplerIds = findPrimarySamplers(api);
   const secondPassInfo = detectSecondPass(api, samplerIds);
   const modelPathIds = walkModelUpstream(api, samplerIds);
 
+  // Discover ALL LoRA manager nodes and contiguous LoraLoader chains on active model path
+  // Traverse reversed (upstream -> downstream) so earlier nodes appear first
+  const upstreamFirstIds = [...modelPathIds].reverse();
+  const visitedChainNodes = new Set<string>();
+  const loraSlots: LoraSlot[] = [];
+
+  for (const nid of upstreamFirstIds) {
+    const node = api[nid];
+    if (!node) continue;
+    const ct = String(node.class_type || '');
+    const customTitle = String(node._meta?.title || '').trim();
+
+    if (ct === 'HanaLoRAManager') {
+      let rows: LoraRow[] = [];
+      let presetName: string | undefined;
+      try {
+        const stack = JSON.parse(String(node?.inputs?.stack || '{}'));
+        if (typeof stack.n === 'string' && stack.n.trim()) presetName = stack.n.trim();
+        if (Array.isArray(stack.rows)) {
+          rows = stack.rows
+            .filter((r: any) => r && typeof r.id === 'string' && r.id.trim())
+            .map((r: any) => ({
+              id: String(r.id).replace(/\\/g, '/'),
+              w: roundWeight(Number(r.w ?? 0)),
+              on: Boolean(r.on),
+            }));
+        }
+      } catch {
+        rows = [];
+      }
+      const shortTitle = shortenSlotTitle(customTitle, ct);
+      loraSlots.push({
+        slotId: `node:${nid}`,
+        strategy: 'hana-strata',
+        title: shortTitle,
+        label: `#${nid} ${shortTitle}`,
+        nodeId: nid,
+        rows,
+        presetName: presetName || `#${nid} ${shortTitle}`,
+      });
+      continue;
+    }
+
+    if (ct === 'Lora Loader (LoraManager)') {
+      const shortTitle = shortenSlotTitle(customTitle, ct);
+      loraSlots.push({
+        slotId: `node:${nid}`,
+        strategy: 'lora-manager',
+        title: shortTitle,
+        label: `#${nid} ${shortTitle}`,
+        nodeId: nid,
+        rows: parseLoraManagerRows(node),
+        presetName: customTitle ? `#${nid} ${shortTitle}` : `LoraManager #${nid}`,
+      });
+      continue;
+    }
+
+    if (ct === 'Power Lora Loader (rgthree)') {
+      const shortTitle = shortenSlotTitle(customTitle, ct);
+      loraSlots.push({
+        slotId: `node:${nid}`,
+        strategy: 'rgthree-power',
+        title: shortTitle,
+        label: `#${nid} ${shortTitle}`,
+        nodeId: nid,
+        rows: parsePowerLoraRows(node),
+        presetName: customTitle ? `#${nid} ${shortTitle}` : `PowerLora #${nid}`,
+      });
+      continue;
+    }
+
+    if (CHAIN_LORA_TYPES.has(ct) && !visitedChainNodes.has(nid)) {
+      // Walk up to the true head of this contiguous chain
+      let head = nid;
+      const upSeen = new Set<string>([head]);
+      while (true) {
+        const mRef = api[head]?.inputs?.model;
+        if (!isLink(mRef)) break;
+        const upId = String(mRef[0]);
+        if (upSeen.has(upId) || !CHAIN_LORA_TYPES.has(String(api[upId]?.class_type || ''))) break;
+        upSeen.add(upId);
+        head = upId;
+      }
+      // Walk downstream from head to collect full contiguous chain in execution order
+      const chainIds: string[] = [head];
+      visitedChainNodes.add(head);
+      let tail = head;
+      while (true) {
+        const nexts = findConsumers(api, tail, ['model']).filter(
+          (c) =>
+            !visitedChainNodes.has(c.nodeId) &&
+            CHAIN_LORA_TYPES.has(String(api[c.nodeId]?.class_type || '')) &&
+            modelPathIds.includes(c.nodeId),
+        );
+        if (nexts.length !== 1) break;
+        tail = nexts[0].nodeId;
+        visitedChainNodes.add(tail);
+        chainIds.push(tail);
+      }
+      const headModel = api[head]?.inputs?.model;
+      const headClip = api[head]?.inputs?.clip;
+      const sampleName = String(api[head]?.inputs?.lora_name || '');
+      const useBackslash = sampleName.includes('\\');
+      const downstreamModelConsumers = findConsumers(api, tail, ['model']);
+      const downstreamClipConsumers = findConsumers(api, tail, ['clip']);
+      const rows = chainIds.map((cid) => ({
+        id: String(api[cid]?.inputs?.lora_name || '').replace(/\\/g, '/'),
+        w: roundWeight(Number(api[cid]?.inputs?.strength_model ?? 0)),
+        on: true,
+      }));
+      const title = `LoRA Chain (${chainIds.length})`;
+      loraSlots.push({
+        slotId: `chain:${head}`,
+        strategy: 'lora-chain',
+        title,
+        label: `LoRA Chain (${chainIds.length} 节点)`,
+        chainNodeIds: chainIds,
+        upstreamModelRef: isLink(headModel) ? [String(headModel[0]), headModel[1]] : undefined,
+        upstreamClipRef: isLink(headClip) ? [String(headClip[0]), headClip[1]] : null,
+        downstreamModelConsumers,
+        downstreamClipConsumers,
+        useBackslash,
+        rows,
+        presetName: '工作流 LoRA 链',
+      });
+    }
+  }
+
+  let canMergeSlots = false;
+  if (loraSlots.length >= 2) {
+    canMergeSlots = true;
+    for (let i = 0; i < loraSlots.length - 1; i++) {
+      const aId = slotAnchorId(loraSlots[i]);
+      const bTailId = loraSlots[i + 1].nodeId || loraSlots[i + 1].chainNodeIds?.[loraSlots[i + 1].chainNodeIds!.length - 1] || null;
+      if (!aId || !bTailId) {
+        canMergeSlots = false;
+        break;
+      }
+      const upSet = new Set(walkModelUpstream(api, [bTailId]));
+      if (!upSet.has(aId)) {
+        canMergeSlots = false;
+        break;
+      }
+    }
+  }
+
   let loraNodeInfo: LoraNodeInfo = { strategy: 'none', label: '无 LoRA 节点' };
   let rows: LoraRow[] = [];
   let presetName = '当前工作流';
 
-  // 1. Check HanaLoRAManager on active model path
-  const hanaId = modelPathIds.find((id) => api[id]?.class_type === 'HanaLoRAManager');
-  // 2. Check Lora Loader (LoraManager) on active model path
-  const lmId = modelPathIds.find((id) => api[id]?.class_type === 'Lora Loader (LoraManager)');
-  // 3. Check Power Lora Loader (rgthree) on active model path
-  const rgId = modelPathIds.find((id) => api[id]?.class_type === 'Power Lora Loader (rgthree)');
-  // 4. Check contiguous LoraLoaderModelOnly / LoraLoader chain on active model path
-  const chainIdsUpstreamFirst: string[] = [];
-  if (!hanaId && !lmId && !rgId) {
-    const chainTail = modelPathIds.find((id) => CHAIN_LORA_TYPES.has(String(api[id]?.class_type || '')));
-    if (chainTail) {
-      const rev: string[] = [];
-      let cur: string | null = chainTail;
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur) && CHAIN_LORA_TYPES.has(String(api[cur]?.class_type || ''))) {
-        seen.add(cur);
-        rev.push(cur);
-        const mRef = api[cur]?.inputs?.model;
-        cur = isLink(mRef) ? String(mRef[0]) : null;
-      }
-      chainIdsUpstreamFirst.push(...rev.reverse());
+  if (loraSlots.length === 1) {
+    const s = loraSlots[0];
+    if (s.strategy === 'hana-strata' && s.nodeId) {
+      loraNodeInfo = { strategy: 'hana-strata', nodeId: s.nodeId, label: `HanaLoRAManager [#${s.nodeId}]` };
+    } else if (s.strategy === 'lora-manager' && s.nodeId) {
+      loraNodeInfo = { strategy: 'lora-manager', nodeId: s.nodeId, label: `LoraManager [#${s.nodeId}]` };
+    } else if (s.strategy === 'rgthree-power' && s.nodeId) {
+      loraNodeInfo = { strategy: 'rgthree-power', nodeId: s.nodeId, label: `Power Lora Loader [#${s.nodeId}]` };
+    } else if (s.strategy === 'lora-chain') {
+      loraNodeInfo = {
+        strategy: 'lora-chain',
+        chainNodeIds: s.chainNodeIds,
+        upstreamModelRef: s.upstreamModelRef,
+        upstreamClipRef: s.upstreamClipRef,
+        downstreamModelConsumers: s.downstreamModelConsumers,
+        downstreamClipConsumers: s.downstreamClipConsumers,
+        useBackslash: s.useBackslash,
+        label: s.label,
+      };
     }
-  }
-
-  if (hanaId) {
-    loraNodeInfo = { strategy: 'hana-strata', nodeId: hanaId, label: `HanaLoRAManager [#${hanaId}]` };
-    try {
-      const stack = JSON.parse(String(api[hanaId]?.inputs?.stack || '{}'));
-      if (typeof stack.n === 'string' && stack.n.trim()) presetName = stack.n.trim();
-      if (Array.isArray(stack.rows)) {
-        rows = stack.rows
-          .filter((r: any) => r && typeof r.id === 'string' && r.id.trim())
-          .map((r: any) => ({
-            id: String(r.id).replace(/\\/g, '/'),
-            w: roundWeight(Number(r.w ?? 0)),
-            on: Boolean(r.on),
-          }));
-      }
-    } catch {
-      rows = [];
-    }
-  } else if (lmId) {
-    loraNodeInfo = { strategy: 'lora-manager', nodeId: lmId, label: `LoraManager [#${lmId}]` };
-    rows = parseLoraManagerRows(api[lmId]);
-    presetName = `LoraManager #${lmId}`;
-  } else if (rgId) {
-    loraNodeInfo = { strategy: 'rgthree-power', nodeId: rgId, label: `Power Lora Loader [#${rgId}]` };
-    rows = parsePowerLoraRows(api[rgId]);
-    presetName = `PowerLora #${rgId}`;
-  } else if (chainIdsUpstreamFirst.length > 0) {
-    const headId = chainIdsUpstreamFirst[0];
-    const tailId = chainIdsUpstreamFirst[chainIdsUpstreamFirst.length - 1];
-    const headModel = api[headId]?.inputs?.model;
-    const headClip = api[headId]?.inputs?.clip;
-    const sampleName = String(api[headId]?.inputs?.lora_name || '');
-    const useBackslash = sampleName.includes('\\');
-    const downstreamModelConsumers = findConsumers(api, tailId, ['model']);
-    const downstreamClipConsumers = findConsumers(api, tailId, ['clip']);
+    rows = s.rows;
+    presetName = s.presetName || '当前工作流';
+  } else if (loraSlots.length >= 2) {
+    const last = loraSlots[loraSlots.length - 1];
+    const chainLabel = loraSlots.map((s) => (s.nodeId ? `#${s.nodeId}` : s.title)).join(' → ');
     loraNodeInfo = {
-      strategy: 'lora-chain',
-      chainNodeIds: chainIdsUpstreamFirst,
-      upstreamModelRef: isLink(headModel) ? [String(headModel[0]), headModel[1]] : undefined,
-      upstreamClipRef: isLink(headClip) ? [String(headClip[0]), headClip[1]] : null,
-      downstreamModelConsumers,
-      downstreamClipConsumers,
-      useBackslash,
-      label: `LoRA Chain (${chainIdsUpstreamFirst.length} 节点)`,
+      strategy: last.strategy,
+      nodeId: last.nodeId,
+      chainNodeIds: last.chainNodeIds,
+      upstreamModelRef: last.upstreamModelRef,
+      upstreamClipRef: last.upstreamClipRef,
+      downstreamModelConsumers: last.downstreamModelConsumers,
+      downstreamClipConsumers: last.downstreamClipConsumers,
+      useBackslash: last.useBackslash,
+      label: `${loraSlots.length} 个 LoRA 节点（${chainLabel}）`,
     };
-    rows = chainIdsUpstreamFirst.map((nid) => ({
-      id: String(api[nid]?.inputs?.lora_name || '').replace(/\\/g, '/'),
-      w: roundWeight(Number(api[nid]?.inputs?.strength_model ?? 0)),
-      on: true,
-    }));
-    presetName = '工作流 LoRA 链';
+    rows = loraSlots.flatMap((s) => s.rows);
+    presetName = last.presetName || '当前工作流';
   } else {
     // Injectable fallback: locate primary samplers sharing the same direct `model` link
     let pickedRef: [string, number] | null = null;
@@ -591,6 +719,8 @@ export function analyzeWorkflow(api: Record<string, any>): WorkflowAnalysis {
 
   return {
     loraNodeInfo,
+    loraSlots: loraSlots.length > 0 ? loraSlots : undefined,
+    canMergeSlots,
     seedNodeInfo: seedResult.info,
     promptNodeInfo: promptResult.info,
     negativePromptNodeInfo: negativeResult.info,
@@ -674,41 +804,61 @@ export function generateSeed(): number {
   return Math.floor(100000000000 + Math.random() * 899999999999);
 }
 
-export function injectWorkflow(
-  rawApi: Record<string, any>,
-  analysis: WorkflowAnalysis,
-  edits: {
-    presetName?: string;
-    rows: LoraRow[];
-    seed?: number;
-    lockSeed?: boolean;
-    prompt?: string;
-    negativePrompt?: string;
-    availableLoras?: string[];
-    skipSecondPass?: boolean;
-  },
-): { modifiedApi: Record<string, any>; usedSeed: number; skippedSecondPass: boolean } {
-  const api = structuredClone(rawApi);
-  const info = analysis.loraNodeInfo;
-  const cleanRows = edits.rows
+function sanitizeLoraRows(rows?: LoraRow[]): LoraRow[] {
+  if (!Array.isArray(rows)) return [];
+  return rows
     .filter((r) => r && typeof r.id === 'string' && r.id.trim())
     .map((r) => ({ id: r.id.replace(/\\/g, '/'), w: roundWeight(r.w), on: Boolean(r.on) }));
+}
 
-  // 1. Inject LoRAs
-  if (info.strategy === 'hana-strata' && info.nodeId && api[info.nodeId]) {
+export function resolveEffectiveMultiSlotRows(
+  analysis: WorkflowAnalysis | null | undefined,
+  opts: {
+    rows?: LoraRow[];
+    loraMode?: 'merged' | 'slot';
+    activeLoraSlotId?: string | null;
+    slotRows?: Record<string, LoraRow[]>;
+  },
+): LoraRow[] {
+  const slots = analysis?.loraSlots || [];
+  if (slots.length < 2 || opts.loraMode === 'merged') {
+    return sanitizeLoraRows(opts.rows);
+  }
+  const activeId = opts.activeLoraSlotId || null;
+  const out: LoraRow[] = [];
+  for (const s of slots) {
+    if (activeId && activeId === s.slotId && Array.isArray(opts.rows)) {
+      out.push(...sanitizeLoraRows(opts.rows));
+    } else if (opts.slotRows && Array.isArray(opts.slotRows[s.slotId])) {
+      out.push(...sanitizeLoraRows(opts.slotRows[s.slotId]));
+    } else {
+      out.push(...sanitizeLoraRows(s.rows));
+    }
+  }
+  return out;
+}
+
+function injectSingleLoraTarget(
+  api: Record<string, any>,
+  target: LoraNodeInfo,
+  cleanRows: LoraRow[],
+  presetName: string,
+  availableLoras?: string[],
+): void {
+  if (target.strategy === 'hana-strata' && target.nodeId && api[target.nodeId]) {
     const resolvedRows = cleanRows.map((r) => ({
-      id: resolveLoraPath(r.id, edits.availableLoras, false),
+      id: resolveLoraPath(r.id, availableLoras, false),
       w: r.w,
       on: r.on,
     }));
-    api[info.nodeId].inputs.stack = JSON.stringify({
-      n: edits.presetName || analysis.presetName || 'STRATA Preset',
+    api[target.nodeId].inputs.stack = JSON.stringify({
+      n: presetName || 'STRATA Preset',
       rows: resolvedRows,
     });
-  } else if (info.strategy === 'lora-manager' && info.nodeId && api[info.nodeId]) {
-    const nodeInputs = api[info.nodeId].inputs;
+  } else if (target.strategy === 'lora-manager' && target.nodeId && api[target.nodeId]) {
+    const nodeInputs = api[target.nodeId].inputs;
     const lmEntries = cleanRows.map((r) => {
-      const matched = resolveLoraPath(r.id, edits.availableLoras, false);
+      const matched = resolveLoraPath(r.id, availableLoras, false);
       const nameNoExt = stripExt(matched);
       const wStr = r.w.toFixed(2);
       return {
@@ -726,32 +876,38 @@ export function injectWorkflow(
       .filter((e) => e.active)
       .map((e) => `<lora:${e.name}:${e.strength}>`)
       .join(' ');
-  } else if (info.strategy === 'rgthree-power' && info.nodeId && api[info.nodeId]) {
-    const nodeInputs = api[info.nodeId].inputs;
+  } else if (target.strategy === 'rgthree-power' && target.nodeId && api[target.nodeId]) {
+    const nodeInputs = api[target.nodeId].inputs;
     for (const k of Object.keys(nodeInputs)) {
       if (/^lora_\d+$/.test(k)) delete nodeInputs[k];
     }
     cleanRows.forEach((r, idx) => {
       nodeInputs[`lora_${idx + 1}`] = {
         on: r.on && r.w !== 0,
-        lora: resolveLoraPath(r.id, edits.availableLoras, info.useBackslash),
+        lora: resolveLoraPath(r.id, availableLoras, target.useBackslash),
         strength: r.w,
       };
     });
   } else if (
-    (info.strategy === 'lora-chain' || info.strategy === 'injectable-model') &&
-    info.upstreamModelRef &&
-    info.downstreamModelConsumers &&
-    info.downstreamModelConsumers.length > 0
+    (target.strategy === 'lora-chain' || target.strategy === 'injectable-model') &&
+    target.upstreamModelRef &&
+    target.downstreamModelConsumers &&
+    target.downstreamModelConsumers.length > 0
   ) {
-    // Remove old chain nodes
-    for (const oldId of info.chainNodeIds || []) {
+    // Re-read upstream ref from first chain node if still present (handles upstream chain bypass)
+    let curModelRef: [string, number] = [target.upstreamModelRef[0], target.upstreamModelRef[1]];
+    let curClipRef: [string, number] | null = target.upstreamClipRef ? [target.upstreamClipRef[0], target.upstreamClipRef[1]] : null;
+    if (target.chainNodeIds && target.chainNodeIds.length > 0 && api[target.chainNodeIds[0]]?.inputs) {
+      const hm = api[target.chainNodeIds[0]].inputs.model;
+      const hc = api[target.chainNodeIds[0]].inputs.clip;
+      if (isLink(hm)) curModelRef = [String(hm[0]), hm[1]];
+      if (isLink(hc)) curClipRef = [String(hc[0]), hc[1]];
+    }
+    for (const oldId of target.chainNodeIds || []) {
       delete api[oldId];
     }
     const activeRows = cleanRows.filter((r) => r.on && r.w !== 0);
-    let curModelRef: [string, number] = [info.upstreamModelRef[0], info.upstreamModelRef[1]];
-    let curClipRef: [string, number] | null = info.upstreamClipRef ? [info.upstreamClipRef[0], info.upstreamClipRef[1]] : null;
-    const useClip = Boolean(curClipRef && info.downstreamClipConsumers && info.downstreamClipConsumers.length > 0);
+    const useClip = Boolean(curClipRef && target.downstreamClipConsumers && target.downstreamClipConsumers.length > 0);
 
     activeRows.forEach((r, idx) => {
       let nid = `strata_lora_${idx + 1}`;
@@ -759,7 +915,7 @@ export function injectWorkflow(
       while (api[nid]) {
         nid = `strata_lora_${idx + 1}_${suffix++}`;
       }
-      const loraFile = resolveLoraPath(r.id, edits.availableLoras, info.useBackslash);
+      const loraFile = resolveLoraPath(r.id, availableLoras, target.useBackslash);
       if (useClip && curClipRef) {
         api[nid] = {
           class_type: 'LoraLoader',
@@ -788,18 +944,78 @@ export function injectWorkflow(
       }
     });
 
-    for (const c of info.downstreamModelConsumers) {
+    for (const c of target.downstreamModelConsumers) {
       if (api[c.nodeId]?.inputs) {
         api[c.nodeId].inputs[c.inputKey] = curModelRef;
       }
     }
-    if (useClip && curClipRef && info.downstreamClipConsumers) {
-      for (const c of info.downstreamClipConsumers) {
+    if (useClip && curClipRef && target.downstreamClipConsumers) {
+      for (const c of target.downstreamClipConsumers) {
         if (api[c.nodeId]?.inputs) {
           api[c.nodeId].inputs[c.inputKey] = curClipRef;
         }
       }
     }
+  }
+}
+
+export function injectWorkflow(
+  rawApi: Record<string, any>,
+  analysis: WorkflowAnalysis,
+  edits: {
+    presetName?: string;
+    rows: LoraRow[];
+    loraMode?: 'merged' | 'slot';
+    activeLoraSlotId?: string | null;
+    slotRows?: Record<string, LoraRow[]>;
+    seed?: number;
+    lockSeed?: boolean;
+    prompt?: string;
+    negativePrompt?: string;
+    availableLoras?: string[];
+    skipSecondPass?: boolean;
+  },
+): { modifiedApi: Record<string, any>; usedSeed: number; skippedSecondPass: boolean } {
+  const api = structuredClone(rawApi);
+  const info = analysis.loraNodeInfo;
+  const slots = analysis.loraSlots || [];
+  const cleanRows = sanitizeLoraRows(edits.rows);
+
+  // 1. Inject LoRAs (multi-slot aware)
+  if (slots.length >= 2) {
+    const useMerged = edits.loraMode === 'merged' && analysis.canMergeSlots !== false;
+    if (useMerged) {
+      const nonChainSlots = slots.filter((s) => s.strategy !== 'lora-chain');
+      const primary = nonChainSlots.length > 0 ? nonChainSlots[nonChainSlots.length - 1] : slots[slots.length - 1];
+      for (const s of slots) {
+        if (s.slotId === primary.slotId) continue;
+        injectSingleLoraTarget(api, s, [], s.presetName || s.title, edits.availableLoras);
+      }
+      injectSingleLoraTarget(
+        api,
+        primary,
+        cleanRows,
+        edits.presetName || primary.presetName || analysis.presetName || 'STRATA Preset',
+        edits.availableLoras,
+      );
+    } else {
+      for (const s of slots) {
+        const isActive = Boolean(edits.activeLoraSlotId && edits.activeLoraSlotId === s.slotId);
+        const rawSlotRows = isActive
+          ? cleanRows
+          : (edits.slotRows && Array.isArray(edits.slotRows[s.slotId]) ? sanitizeLoraRows(edits.slotRows[s.slotId]) : sanitizeLoraRows(s.rows));
+        const slotPreset = isActive ? (edits.presetName || s.presetName || s.title) : (s.presetName || s.title);
+        injectSingleLoraTarget(api, s, rawSlotRows, slotPreset, edits.availableLoras);
+      }
+    }
+  } else {
+    injectSingleLoraTarget(
+      api,
+      info,
+      cleanRows,
+      edits.presetName || analysis.presetName || 'STRATA Preset',
+      edits.availableLoras,
+    );
   }
 
   // 2. Inject seed

@@ -1,7 +1,7 @@
 {
   "name": "strata-studio",
   "displayName": "STRATA Studio",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "ComfyUI LoRA preset manager, weight debugger, same-seed rerun studio, and Composition Atlas with playable sub-variants and exemplar collection in Antigravity.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -24,6 +24,7 @@ import {
   findMissingLoras,
   injectWorkflow,
   isApiWorkflow,
+  resolveEffectiveMultiSlotRows,
   roundWeight,
   scanWorkspaceWorkflows,
 } from './workflow.js';
@@ -129,6 +130,9 @@ function compactRun(r: RunRecord) {
     workflowTitle: r.workflowTitle,
     presetName: r.presetName,
     rows: r.rows,
+    loraMode: r.loraMode,
+    activeLoraSlotId: r.activeLoraSlotId ?? null,
+    slotRows: r.slotRows,
     diffSummary: r.diffSummary,
     seed: r.seed,
     promptSnippet: r.promptSnippet,
@@ -185,6 +189,16 @@ function compactSnapshot(includeWorkflows = true) {
       hasApi: Boolean(wf.rawApi),
       loraStrategy: wf.analysis?.loraNodeInfo.strategy || 'none',
       loraNodeLabel: wf.analysis?.loraNodeInfo.label || '未载入工作流',
+      loraSlots: (wf.analysis?.loraSlots || []).map((s) => ({
+        slotId: s.slotId,
+        strategy: s.strategy,
+        title: s.title,
+        label: s.label,
+        nodeId: s.nodeId || null,
+        rowCount: s.rows.length,
+        enabledCount: s.rows.filter((r) => r.on && r.w !== 0).length,
+      })),
+      canMergeSlots: Boolean(wf.analysis?.canMergeSlots),
       hasSeedNode: Boolean(wf.analysis?.seedNodeInfo),
       hasPromptNode: Boolean(wf.analysis?.promptNodeInfo),
       hasNegativePromptNode: Boolean(wf.analysis?.negativePromptNodeInfo),
@@ -224,16 +238,43 @@ function applyLoadedWorkflow(
     analysis,
     loadedAt: new Date().toISOString(),
   };
-  store.state.draft = {
-    ...store.state.draft,
-    presetName: analysis.presetName || title,
-    rows: analysis.rows,
-    prompt: analysis.prompt,
-    negativePrompt: analysis.negativePrompt ?? '',
-    seed: analysis.seed >= 0 ? analysis.seed : store.state.draft.seed,
-    skipSecondPass: store.state.draft.skipSecondPass ?? true,
-    sweepTargetId: analysis.rows.find((r) => r.on)?.id || analysis.rows[0]?.id || '',
-  };
+  const slots = analysis.loraSlots || [];
+  if (slots.length >= 2) {
+    const slotRows: Record<string, LoraRow[]> = {};
+    for (const s of slots) {
+      slotRows[s.slotId] = structuredClone(s.rows);
+    }
+    const activeSlot =
+      [...slots].reverse().find((s) => s.rows.length > 0) || slots[slots.length - 1];
+    const activeRows = structuredClone(slotRows[activeSlot.slotId]);
+    store.state.draft = {
+      ...store.state.draft,
+      presetName: activeSlot.presetName || activeSlot.label,
+      rows: activeRows,
+      loraMode: 'slot',
+      activeLoraSlotId: activeSlot.slotId,
+      slotRows,
+      prompt: analysis.prompt,
+      negativePrompt: analysis.negativePrompt ?? '',
+      seed: analysis.seed >= 0 ? analysis.seed : store.state.draft.seed,
+      skipSecondPass: store.state.draft.skipSecondPass ?? true,
+      sweepTargetId: activeRows.find((r) => r.on)?.id || activeRows[0]?.id || '',
+    };
+  } else {
+    store.state.draft = {
+      ...store.state.draft,
+      presetName: analysis.presetName || title,
+      rows: analysis.rows,
+      loraMode: 'slot',
+      activeLoraSlotId: slots[0]?.slotId || null,
+      slotRows: undefined,
+      prompt: analysis.prompt,
+      negativePrompt: analysis.negativePrompt ?? '',
+      seed: analysis.seed >= 0 ? analysis.seed : store.state.draft.seed,
+      skipSecondPass: store.state.draft.skipSecondPass ?? true,
+      sweepTargetId: analysis.rows.find((r) => r.on)?.id || analysis.rows[0]?.id || '',
+    };
+  }
   store.save();
   return analysis;
 }
@@ -251,6 +292,9 @@ function guessMime(filePath: string): string {
 
 async function submitSingleRun(opts: {
   rows?: LoraRow[];
+  loraMode?: 'merged' | 'slot';
+  activeLoraSlotId?: string | null;
+  slotRows?: Record<string, LoraRow[]>;
   presetName?: string;
   seed?: number;
   lockSeed?: boolean;
@@ -274,8 +318,36 @@ async function submitSingleRun(opts: {
     w: roundWeight(r.w),
     on: Boolean(r.on),
   }));
+  const multiSlots = (wf.analysis.loraSlots || []).length >= 2;
+  const loraMode: 'merged' | 'slot' = multiSlots
+    ? (opts.loraMode ?? store.state.draft.loraMode ?? 'slot')
+    : 'slot';
+  const activeLoraSlotId = multiSlots
+    ? (opts.activeLoraSlotId !== undefined ? opts.activeLoraSlotId : (store.state.draft.activeLoraSlotId ?? wf.analysis.loraSlots![wf.analysis.loraSlots!.length - 1].slotId))
+    : (wf.analysis.loraSlots?.[0]?.slotId ?? null);
+  const rawSlotRows = multiSlots
+    ? (opts.slotRows ?? store.state.draft.slotRows)
+    : undefined;
+  const normalizedSlotRows: Record<string, LoraRow[]> | undefined = multiSlots && rawSlotRows
+    ? Object.fromEntries(
+        Object.entries(rawSlotRows).map(([k, list]) => [
+          k,
+          (list || []).map((r) => ({ id: r.id.replace(/\\/g, '/'), w: roundWeight(r.w), on: Boolean(r.on) })),
+        ]),
+      )
+    : undefined;
+  if (multiSlots && loraMode === 'slot' && normalizedSlotRows && activeLoraSlotId) {
+    normalizedSlotRows[activeLoraSlotId] = structuredClone(rows);
+  }
+  const effectiveRows = resolveEffectiveMultiSlotRows(wf.analysis, {
+    rows,
+    loraMode,
+    activeLoraSlotId,
+    slotRows: normalizedSlotRows,
+  });
+
   if (availableLoras.length > 0 && wf.analysis.loraNodeInfo.strategy !== 'none') {
-    const missing = findMissingLoras(rows, availableLoras);
+    const missing = findMissingLoras(effectiveRows, availableLoras);
     if (missing.length > 0) {
       throw new Error(`当前启用的 LoRA 在本地 ComfyUI 中不存在（请关闭或移除后再跑图）：${missing.join('、')}`);
     }
@@ -292,6 +364,9 @@ async function submitSingleRun(opts: {
   const { modifiedApi, usedSeed, skippedSecondPass } = injectWorkflow(wf.rawApi, wf.analysis, {
     presetName,
     rows,
+    loraMode,
+    activeLoraSlotId,
+    slotRows: normalizedSlotRows,
     seed: reqSeed,
     lockSeed,
     prompt: wf.analysis.promptNodeInfo ? prompt : undefined,
@@ -301,7 +376,7 @@ async function submitSingleRun(opts: {
   });
 
   const prevRun = store.state.runs.length > 0 ? store.state.runs[store.state.runs.length - 1] : null;
-  const baseDiff = prevRun ? computeLoraDiff(prevRun.rows, rows) : rows.filter((r) => r.on && r.w !== 0).map((r) => `${displayLoraName(r.id)} ${r.w.toFixed(2)}`).slice(0, 4);
+  const baseDiff = prevRun ? computeLoraDiff(prevRun.rows, effectiveRows) : effectiveRows.filter((r) => r.on && r.w !== 0).map((r) => `${displayLoraName(r.id)} ${r.w.toFixed(2)}`).slice(0, 4);
   const diffSummary = skippedSecondPass
     ? ['一采极速', ...baseDiff].slice(0, 6)
     : opts.skipSecondPass === false
@@ -320,7 +395,10 @@ async function submitSingleRun(opts: {
     status: 'queued',
     workflowTitle: wf.title,
     presetName,
-    rows,
+    rows: effectiveRows,
+    loraMode: multiSlots ? loraMode : undefined,
+    activeLoraSlotId: multiSlots ? activeLoraSlotId : undefined,
+    slotRows: multiSlots ? normalizedSlotRows : undefined,
     diffSummary,
     seed: usedSeed,
     promptSnippet: (prompt || '').replace(/\s+/g, ' ').slice(0, 80),
@@ -986,10 +1064,13 @@ registerAppTool(
 
 registerAppTool(
   'app_sync_draft',
-  'Persist current draft LoRA stack, prompt, seed, skipSecondPass, and sweep parameters eagerly.',
+  'Persist current draft LoRA stack, slot rows, prompt, seed, skipSecondPass, and sweep parameters eagerly.',
   {
     presetName: z.string(),
     rows: z.array(RowSchema),
+    loraMode: z.enum(['merged', 'slot']).optional(),
+    activeLoraSlotId: z.string().nullable().optional(),
+    slotRows: z.record(z.string(), z.array(RowSchema)).optional(),
     prompt: z.string(),
     negativePrompt: z.string().optional(),
     seed: z.number().int(),
@@ -999,10 +1080,21 @@ registerAppTool(
     sweepWeights: z.string(),
   },
   async (draft) => {
+    const cleanSlotRows = draft.slotRows
+      ? Object.fromEntries(
+          Object.entries(draft.slotRows).map(([k, list]) => [
+            k,
+            list.map((r) => ({ id: r.id.replace(/\\/g, '/'), w: roundWeight(r.w), on: r.on })),
+          ]),
+        )
+      : store.state.draft.slotRows;
     store.state.draft = {
       ...store.state.draft,
       ...draft,
       rows: draft.rows.map((r) => ({ id: r.id.replace(/\\/g, '/'), w: roundWeight(r.w), on: r.on })),
+      loraMode: draft.loraMode ?? store.state.draft.loraMode,
+      activeLoraSlotId: draft.activeLoraSlotId !== undefined ? draft.activeLoraSlotId : store.state.draft.activeLoraSlotId,
+      slotRows: cleanSlotRows,
     };
     store.save();
     return okJson('ok', { saved: true });
@@ -1031,8 +1123,15 @@ registerAppTool(
       if (fullPassFromRunId) {
         const src = store.state.runs.find((r) => r.id === fullPassFromRunId);
         if (!src) return errResult(`找不到源跑图记录: ${fullPassFromRunId}`);
+        const srcActiveRows =
+          src.loraMode === 'slot' && src.activeLoraSlotId && src.slotRows?.[src.activeLoraSlotId]
+            ? src.slotRows[src.activeLoraSlotId]
+            : src.rows;
         const run = await submitSingleRun({
-          rows: src.rows,
+          rows: srcActiveRows,
+          loraMode: src.loraMode,
+          activeLoraSlotId: src.activeLoraSlotId,
+          slotRows: src.slotRows,
           presetName: `${src.presetName.replace(/（完整二采）$/, '')}（完整二采）`,
           seed: src.seed,
           lockSeed: true,
@@ -1062,8 +1161,31 @@ registerAppTool(
         }
         const srcAnalysis = analyzeWorkflow(srcGraph);
         const baseName = (fullPassFromGallery.title || srcAnalysis.presetName || '跑图').replace(/（完整二采）$/, '');
+        const srcSlots = srcAnalysis.loraSlots || [];
+        const curSlots = wf.analysis?.loraSlots || [];
+        const slotsMatch =
+          srcSlots.length >= 2 &&
+          srcSlots.length === curSlots.length &&
+          srcSlots.every((s, idx) => s.slotId === curSlots[idx].slotId);
+        let fpSlotRows: Record<string, LoraRow[]> | undefined;
+        let fpLoraMode: 'merged' | 'slot' | undefined;
+        let fpActiveSlotId: string | null | undefined;
+        let fpRows = srcAnalysis.rows;
+        if (slotsMatch) {
+          fpSlotRows = Object.fromEntries(srcSlots.map((s) => [s.slotId, s.rows]));
+          fpLoraMode = 'slot';
+          const pick = [...srcSlots].reverse().find((s) => s.rows.length > 0) || srcSlots[srcSlots.length - 1];
+          fpActiveSlotId = pick.slotId;
+          fpRows = pick.rows;
+        } else if (curSlots.length >= 2 && wf.analysis?.canMergeSlots) {
+          fpLoraMode = 'merged';
+          fpActiveSlotId = null;
+        }
         const run = await submitSingleRun({
-          rows: srcAnalysis.rows,
+          rows: fpRows,
+          loraMode: fpLoraMode,
+          activeLoraSlotId: fpActiveSlotId,
+          slotRows: fpSlotRows,
           presetName: `${baseName}（完整二采）`,
           seed: srcAnalysis.seed >= 0 ? srcAnalysis.seed : store.state.draft.seed,
           lockSeed: true,
@@ -1094,6 +1216,9 @@ registerAppTool(
         }
         const run = await submitSingleRun({
           rows: nextRows,
+          loraMode: store.state.draft.loraMode,
+          activeLoraSlotId: store.state.draft.activeLoraSlotId,
+          slotRows: store.state.draft.slotRows,
           presetName: `${displayLoraName(targetId)} @ ${w.toFixed(2)}`,
           seed: lockedSeed,
           lockSeed: true,

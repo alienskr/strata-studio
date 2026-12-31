@@ -39,6 +39,22 @@ export interface LoraNodeInfo {
   label?: string;
 }
 
+export interface LoraSlot {
+  slotId: string;
+  strategy: Exclude<LoraStrategy, 'none' | 'injectable-model'>;
+  title: string;
+  label: string;
+  nodeId?: string;
+  chainNodeIds?: string[];
+  upstreamModelRef?: [string, number];
+  upstreamClipRef?: [string, number] | null;
+  downstreamModelConsumers?: Array<{ nodeId: string; inputKey: string }>;
+  downstreamClipConsumers?: Array<{ nodeId: string; inputKey: string }>;
+  useBackslash?: boolean;
+  rows: LoraRow[];
+  presetName?: string;
+}
+
 export interface SeedNodeInfo {
   nodeId: string;
   inputKey: 'seed' | 'noise_seed';
@@ -60,6 +76,8 @@ export interface SecondPassInfo {
 
 export interface WorkflowAnalysis {
   loraNodeInfo: LoraNodeInfo;
+  loraSlots?: LoraSlot[];
+  canMergeSlots?: boolean;
   seedNodeInfo: SeedNodeInfo | null;
   promptNodeInfo: PromptNodeInfo | null;
   negativePromptNodeInfo?: PromptNodeInfo | null;
@@ -85,6 +103,9 @@ export interface ActiveWorkflow {
 export interface DraftState {
   presetName: string;
   rows: LoraRow[];
+  loraMode?: 'merged' | 'slot';
+  activeLoraSlotId?: string | null;
+  slotRows?: Record<string, LoraRow[]>;
   prompt: string;
   negativePrompt?: string;
   seed: number;
@@ -163,6 +184,9 @@ export interface RunRecord {
   workflowTitle: string;
   presetName: string;
   rows: LoraRow[];
+  loraMode?: 'merged' | 'slot';
+  activeLoraSlotId?: string | null;
+  slotRows?: Record<string, LoraRow[]>;
   diffSummary: string[];
   seed: number;
   promptSnippet: string;

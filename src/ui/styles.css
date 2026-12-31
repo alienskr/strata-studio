@@ -3639,6 +3639,47 @@ body.is-resizing .stack-row {
   flex-wrap: wrap;
 }
 
+/* Multi-LoRA manager slot switcher */
+.lora-slot-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--ef-panel);
+  border: 1px solid var(--ef-rule);
+  border-left: 3px solid var(--ef-signal);
+}
+.lora-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lora-slot-hint {
+  font-size: 11px;
+  color: var(--ef-ink-2);
+  line-height: 1.35;
+}
+.lora-slot-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.slot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.slot-chip-count {
+  font-family: var(--ef-font-ui);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
 /* In-page server directory browser */
 .dir-path-bar {
   display: flex;

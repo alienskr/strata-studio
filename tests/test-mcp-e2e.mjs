@@ -123,6 +123,38 @@ const sampleKrea2Path = path.join(tmpWs, '工作流', 'krea2', 'sample_krea2.jso
 fs.mkdirSync(path.dirname(sampleKrea2Path), { recursive: true });
 fs.writeFileSync(sampleKrea2Path, JSON.stringify(krea2Wf), 'utf-8');
 
+const dualLoraWf = {
+  '1': { class_type: 'UNETLoader', inputs: { unet_name: 'krea2.safetensors' } },
+  '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'clip.safetensors' } },
+  '3': { class_type: 'VAELoader', inputs: { vae_name: 'vae.safetensors' } },
+  '12': {
+    class_type: 'Lora Loader (LoraManager)',
+    _meta: { title: '角色 LoRA' },
+    inputs: {
+      model: ['1', 0],
+      clip: ['2', 0],
+      text: '<lora:char_demo:0.90>',
+      loras: { __value__: [{ name: 'char_demo.safetensors', strength: 0.9, active: true }] },
+    },
+  },
+  '35': {
+    class_type: 'Lora Loader (LoraManager)',
+    _meta: { title: '画风 LoRA' },
+    inputs: {
+      model: ['12', 0],
+      clip: ['12', 1],
+      text: '<lora:style_demo:0.55>',
+      loras: { __value__: [{ name: 'style_demo.safetensors', strength: 0.55, active: true }] },
+    },
+  },
+  '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['35', 1], text: 'dual lora prompt' } },
+  '8': { class_type: 'KSampler', inputs: { model: ['35', 0], positive: ['5', 0], negative: ['5', 0], seed: 303 } },
+  '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+  '10': { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'dual' } },
+};
+const sampleDualLoraPath = path.join(tmpWs, '工作流', 'krea2', 'sample_dual_lora.json');
+fs.writeFileSync(sampleDualLoraPath, JSON.stringify(dualLoraWf), 'utf-8');
+
 fs.mkdirSync(path.join(tmpWs, '工作流', 'moss'), { recursive: true });
 fs.writeFileSync(path.join(tmpWs, '工作流', 'moss', 'sample_moss.json'), JSON.stringify(mossWf), 'utf-8');
 fs.writeFileSync(path.join(tmpWs, '工作流', 'moss', 'sample_chain.json'), JSON.stringify(chainWf), 'utf-8');
@@ -263,7 +295,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', `SETTINGS · v${PKG_VERSION}`, 'brand-version', 'btn-update', 'update-dot', 'dlg-update', 'btn-upd-check', 'btn-upd-run', 'update-settings-box', `v${PKG_VERSION}`]) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', `SETTINGS · v${PKG_VERSION}`, 'brand-version', 'btn-update', 'update-dot', 'dlg-update', 'btn-upd-check', 'btn-upd-run', 'update-settings-box', `v${PKG_VERSION}`, 'lora-slot-bar', 'lora-slot-chips', 'lora-slot-hint']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(!item.text.includes('--ef-topo-bg'), 'App HTML should not contain legacy --ef-topo-bg');
@@ -314,6 +346,42 @@ try {
   assert.equal(loadRes.structuredContent.activeWorkflow.loraStrategy, 'lora-manager');
   assert.ok(loadRes.structuredContent.draft.rows.length > 0);
   console.log(`PASS: app_load_workflow (loaded ${loadRes.structuredContent.draft.rows.length} LoRAs)`);
+
+  // 6b. Multi-slot dual LoRA manager load & merged sync persistence
+  const dualLoad = await rpc('tools/call', {
+    name: 'app_load_workflow',
+    arguments: { workflowPath: sampleDualLoraPath },
+  });
+  assert.ok(!dualLoad.isError);
+  assert.equal(dualLoad.structuredContent.activeWorkflow.loraSlots?.length, 2);
+  assert.equal(dualLoad.structuredContent.activeWorkflow.canMergeSlots, true);
+  assert.equal(dualLoad.structuredContent.draft.loraMode, 'slot');
+  assert.ok(dualLoad.structuredContent.draft.slotRows?.['node:12']?.length === 1);
+  assert.ok(dualLoad.structuredContent.draft.slotRows?.['node:35']?.length === 1);
+  await rpc('tools/call', {
+    name: 'app_sync_draft',
+    arguments: {
+      presetName: 'Merged Dual Test',
+      rows: [
+        { id: 'char_demo.safetensors', w: 0.9, on: true },
+        { id: 'style_demo.safetensors', w: 0.55, on: true },
+      ],
+      loraMode: 'merged',
+      activeLoraSlotId: 'node:35',
+      slotRows: dualLoad.structuredContent.draft.slotRows,
+      prompt: 'dual lora prompt',
+      seed: 303,
+      lockSeed: true,
+      sweepTargetId: 'style_demo.safetensors',
+      sweepWeights: '0.3, 0.5',
+    },
+  });
+  const bootDual = await rpc('tools/call', { name: 'app_bootstrap', arguments: {} });
+  assert.equal(bootDual.structuredContent.draft.loraMode, 'merged');
+  assert.equal(bootDual.structuredContent.activeWorkflow.loraSlots?.length, 2);
+  // Restore single-slot Krea2 for subsequent tests
+  await rpc('tools/call', { name: 'app_load_workflow', arguments: { workflowPath: sampleKrea2Path } });
+  console.log('PASS: dual LoRA manager slots (load, slotRows, merged sync persistence)');
 
   // 7. list_compositions (curated + playbooks)
   const compListRes = await rpc('tools/call', {

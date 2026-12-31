@@ -12,6 +12,15 @@ interface LoraRow {
   w: number;
   on: boolean;
 }
+interface WorkflowLoraSlotSummary {
+  slotId: string;
+  strategy: 'hana-strata' | 'lora-manager' | 'rgthree-power' | 'lora-chain';
+  title: string;
+  label: string;
+  nodeId: string | null;
+  rowCount: number;
+  enabledCount: number;
+}
 interface Preset {
   n: string;
   rows: LoraRow[];
@@ -187,6 +196,9 @@ interface RunRecord {
   workflowTitle: string;
   presetName: string;
   rows: LoraRow[];
+  loraMode?: 'merged' | 'slot';
+  activeLoraSlotId?: string | null;
+  slotRows?: Record<string, LoraRow[]>;
   diffSummary: string[];
   seed: number;
   promptSnippet: string;
@@ -554,6 +566,8 @@ const state = {
     hasApi: false,
     loraStrategy: 'none',
     loraNodeLabel: '未载入工作流',
+    loraSlots: [] as WorkflowLoraSlotSummary[],
+    canMergeSlots: false,
     hasNegativePromptNode: false,
     hasSecondPass: false,
     secondPassSummary: '',
@@ -561,6 +575,9 @@ const state = {
   draft: {
     presetName: '未命名配置',
     rows: [] as LoraRow[],
+    loraMode: 'slot' as 'merged' | 'slot',
+    activeLoraSlotId: null as string | null,
+    slotRows: {} as Record<string, LoraRow[]>,
     prompt: '',
     negativePrompt: '',
     seed: 1234567890,
@@ -1012,12 +1029,24 @@ function buildPresetAttachBlock() {
   const disabledCount = state.draft.rows.length - enabled.length;
   const loraLines = enabled.map((r) => `- ${r.id}: ${r.w.toFixed(2)}`).join('\n');
   const dirtyNote = state.dirty ? '（含未保存变更）' : '';
+  const slots = state.activeWorkflow.loraSlots || [];
+  let slotNote = '';
+  if (slots.length >= 2) {
+    if (state.draft.loraMode === 'merged') {
+      slotNote = `槽位模式：全部合并（${slots.length} 个 LoRA 节点统一写入主节点）`;
+    } else {
+      const active = slots.find((s) => s.slotId === state.draft.activeLoraSlotId) || slots[slots.length - 1];
+      const others = slots.filter((s) => s.slotId !== active.slotId).map((s) => s.label).join('、');
+      slotNote = `当前槽位：${active.label}${others ? `（另保留：${others}）` : ''}`;
+    }
+  }
   const text = [
     `STRATA 预设 · ${state.draft.presetName}${dirtyNote}`,
+    slotNote,
     `种子：${state.draft.seed}（${state.draft.lockSeed ? '已锁定' : '随机'}）`,
     `启用 LoRA（${enabled.length} / ${state.draft.rows.length}${disabledCount > 0 ? `，另有 ${disabledCount} 个已关闭` : ''}）：`,
     loraLines || '- （无）',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   return {
     type: 'text' as const,
     text,
@@ -1818,7 +1847,13 @@ function applySnapshot(data: any) {
     state.online = Boolean(data.health.online);
     state.deviceName = data.health.deviceName || '';
   }
-  if (data.activeWorkflow) state.activeWorkflow = data.activeWorkflow;
+  if (data.activeWorkflow) {
+    state.activeWorkflow = {
+      ...data.activeWorkflow,
+      loraSlots: Array.isArray(data.activeWorkflow.loraSlots) ? data.activeWorkflow.loraSlots : [],
+      canMergeSlots: Boolean(data.activeWorkflow.canMergeSlots),
+    };
+  }
   if (data.webStatus) {
     state.webStatus = { ...state.webStatus, ...data.webStatus };
     renderWebControls();
@@ -1828,7 +1863,17 @@ function applySnapshot(data: any) {
     renderSkillSettings();
   }
   renderUpdateUi();
-  if (data.draft) state.draft = { ...state.draft, ...data.draft };
+  if (data.draft) {
+    state.draft = {
+      ...state.draft,
+      ...data.draft,
+      loraMode: data.draft.loraMode === 'merged' ? 'merged' : 'slot',
+      activeLoraSlotId: data.draft.activeLoraSlotId ?? null,
+      slotRows: data.draft.slotRows && typeof data.draft.slotRows === 'object'
+        ? structuredClone(data.draft.slotRows)
+        : {},
+    };
+  }
   if (Array.isArray(data.loras)) state.loras = data.loras;
   if (Array.isArray(data.workflows)) state.workflows = data.workflows;
   if (data.presetLibrary) {
@@ -1884,7 +1929,78 @@ function recomputePresetDirty(): boolean {
   return state.dirty;
 }
 
+function syncActiveSlotRows() {
+  const slots = state.activeWorkflow.loraSlots || [];
+  if (slots.length < 2 || state.draft.loraMode !== 'slot') return;
+  const activeId = state.draft.activeLoraSlotId || slots[slots.length - 1].slotId;
+  state.draft.activeLoraSlotId = activeId;
+  if (!state.draft.slotRows || typeof state.draft.slotRows !== 'object') {
+    state.draft.slotRows = {};
+  }
+  state.draft.slotRows[activeId] = structuredClone(state.draft.rows);
+}
+
+function renderLoraSlotBar() {
+  const bar = document.getElementById('lora-slot-bar');
+  const chipsEl = document.getElementById('lora-slot-chips');
+  const hintEl = document.getElementById('lora-slot-hint');
+  if (!bar || !chipsEl || !hintEl) return;
+
+  const slots = state.activeWorkflow.loraSlots || [];
+  if (slots.length < 2) {
+    bar.classList.add('hidden');
+    chipsEl.innerHTML = '';
+    hintEl.textContent = '';
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  const slotRowsMap = state.draft.slotRows || {};
+  const isMerged = state.draft.loraMode === 'merged' && Boolean(state.activeWorkflow.canMergeSlots);
+  if (!isMerged && (!state.draft.activeLoraSlotId || !slots.some((s) => s.slotId === state.draft.activeLoraSlotId))) {
+    state.draft.activeLoraSlotId = slots[slots.length - 1].slotId;
+  }
+
+  const getRowsForSlot = (s: WorkflowLoraSlotSummary): LoraRow[] => {
+    if (!isMerged && state.draft.activeLoraSlotId === s.slotId) return state.draft.rows;
+    if (Array.isArray(slotRowsMap[s.slotId])) return slotRowsMap[s.slotId];
+    return [];
+  };
+
+  let totalEnabled = 0;
+  let totalCount = 0;
+  const slotChipHtml = slots.map((s) => {
+    const rList = getRowsForSlot(s);
+    const en = rList.filter((r) => r.on && r.w !== 0).length;
+    totalEnabled += en;
+    totalCount += rList.length;
+    const isActive = !isMerged && state.draft.activeLoraSlotId === s.slotId;
+    return `<button class="ef-chip slot-chip${isActive ? ' active' : ''}" type="button" role="tab" aria-selected="${isActive}" data-slot-id="${esc(s.slotId)}" title="仅编辑 ${esc(s.label)}，保留其余节点不变">${esc(s.label)} <span class="slot-chip-count">${en}/${rList.length}</span></button>`;
+  });
+
+  if (state.activeWorkflow.canMergeSlots) {
+    const mergedEn = isMerged ? state.draft.rows.filter((r) => r.on && r.w !== 0).length : totalEnabled;
+    const mergedLen = isMerged ? state.draft.rows.length : totalCount;
+    slotChipHtml.unshift(
+      `<button class="ef-chip slot-chip${isMerged ? ' active' : ''}" type="button" role="tab" aria-selected="${isMerged}" data-slot-mode="merged" title="合并全部槽位统一管理；跑图时自动清空其余槽位避免重复叠加">全部合并 <span class="slot-chip-count">${mergedEn}/${mergedLen}</span></button>`,
+    );
+  }
+
+  chipsEl.innerHTML = slotChipHtml.join('');
+
+  if (isMerged) {
+    hintEl.textContent = `已合并全部 ${slots.length} 个槽位；跑图时写入主节点并清空其余槽位，避免重复叠加`;
+  } else {
+    const active = slots.find((s) => s.slotId === state.draft.activeLoraSlotId) || slots[slots.length - 1];
+    const others = slots.filter((s) => s.slotId !== active.slotId).map((s) => s.label).join('、');
+    hintEl.textContent = state.activeWorkflow.canMergeSlots
+      ? `当前编辑 ${active.label}；其余（${others}）保留并一并写回`
+      : `分支节点 · 独立编辑 ${active.label}（其余：${others}）`;
+  }
+}
+
 function scheduleSyncDraft() {
+  syncActiveSlotRows();
   recomputePresetDirty();
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = window.setTimeout(async () => {
@@ -1925,6 +2041,7 @@ function renderStatus() {
       : '将执行完整一采 + 二采放大流程（点击切换回极速一采）';
   }
   renderAttachButtons();
+  renderLoraSlotBar();
   const wfHasSp = Boolean(state.activeWorkflow.hasSecondPass);
   if (wfHasSp !== prevWfHasSecondPass) {
     prevWfHasSecondPass = wfHasSp;
@@ -2022,6 +2139,7 @@ function renderStack(animateNew = false) {
     );
   }
   $<HTMLInputElement>('sweep-weights').value = state.draft.sweepWeights;
+  renderLoraSlotBar();
 }
 
 function renderSeedAndPrompt() {
@@ -2844,6 +2962,24 @@ function restoreRun(runId: string) {
     state.selectedPresetIdx = state.presets.presets.findIndex((p) => p.n === r.presetName);
   }
   state.draft.rows = structuredClone(r.rows);
+  if (r.slotRows && typeof r.slotRows === 'object') {
+    const slots = state.activeWorkflow.loraSlots || [];
+    const match = slots.length >= 2 && slots.every((s) => Array.isArray(r.slotRows![s.slotId]));
+    if (match) {
+      state.draft.slotRows = structuredClone(r.slotRows);
+      state.draft.loraMode = r.loraMode === 'merged' && state.activeWorkflow.canMergeSlots ? 'merged' : 'slot';
+      if (state.draft.loraMode === 'slot') {
+        const pickId =
+          r.activeLoraSlotId && slots.some((s) => s.slotId === r.activeLoraSlotId)
+            ? r.activeLoraSlotId
+            : (state.draft.activeLoraSlotId && slots.some((s) => s.slotId === state.draft.activeLoraSlotId)
+                ? state.draft.activeLoraSlotId
+                : slots[slots.length - 1].slotId);
+        state.draft.activeLoraSlotId = pickId;
+        state.draft.rows = structuredClone(state.draft.slotRows[pickId]);
+      }
+    }
+  }
   state.draft.seed = r.seed;
   state.draft.lockSeed = true;
   if (r.fullPrompt) state.draft.prompt = r.fullPrompt;
@@ -2855,6 +2991,17 @@ function restoreRun(runId: string) {
 }
 
 function buildContextSummary(): string {
+  const slots = state.activeWorkflow.loraSlots || [];
+  let slotLine = '';
+  if (slots.length >= 2) {
+    if (state.draft.loraMode === 'merged') {
+      slotLine = `\n槽位模式：全部合并（${slots.length} 个 LoRA 节点）`;
+    } else {
+      const active = slots.find((s) => s.slotId === state.draft.activeLoraSlotId) || slots[slots.length - 1];
+      const others = slots.filter((s) => s.slotId !== active.slotId).map((s) => s.label).join('、');
+      slotLine = `\n当前槽位：${active.label}${others ? `（保留：${others}）` : ''}`;
+    }
+  }
   const active = state.draft.rows
     .filter((r) => r.on && r.w !== 0)
     .map((r) => `- ${displayName(r.id)}: ${r.w.toFixed(2)}`)
@@ -2863,7 +3010,7 @@ function buildContextSummary(): string {
   const latestInfo = latest
     ? `\n最新跑图：#${pad2(latest.index)} (${latest.status}) | Seed ${latest.seed}${latest.localOutputPath ? ` | 文件：${latest.localOutputPath}` : ''}`
     : '';
-  return `STRATA Studio 当前调试配置\n工作流：${state.activeWorkflow.title} (${state.activeWorkflow.loraNodeLabel})\n预设：${state.draft.presetName}\n种子：${state.draft.seed} (${state.draft.lockSeed ? '已锁定' : '随机'})\n启用 LoRA：\n${active || '- （无）'}${latestInfo}`;
+  return `STRATA Studio 当前调试配置\n工作流：${state.activeWorkflow.title} (${state.activeWorkflow.loraNodeLabel})${slotLine}\n预设：${state.draft.presetName}\n种子：${state.draft.seed} (${state.draft.lockSeed ? '已锁定' : '随机'})\n启用 LoRA：\n${active || '- （无）'}${latestInfo}`;
 }
 
 function applyOneSplit(
@@ -3880,9 +4027,54 @@ function wireEvents() {
     state.selectedPresetIdx = idx;
     state.draft.presetName = p.n;
     state.draft.rows = structuredClone(p.rows);
+    syncActiveSlotRows();
     state.dirty = false;
     renderAll(true);
     scheduleSyncDraft();
+  });
+
+  $('lora-slot-chips').addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button.slot-chip') as HTMLButtonElement | null;
+    if (!btn) return;
+    const slots = state.activeWorkflow.loraSlots || [];
+    if (slots.length < 2) return;
+
+    if (btn.dataset.slotMode === 'merged') {
+      if (state.draft.loraMode === 'merged') return;
+      syncActiveSlotRows();
+      const mergedRows: LoraRow[] = [];
+      for (const s of slots) {
+        const list = state.draft.slotRows?.[s.slotId] || [];
+        mergedRows.push(...structuredClone(list));
+      }
+      state.draft.loraMode = 'merged';
+      state.draft.rows = mergedRows;
+      state.draft.presetName = `合并 · ${slots.length} 槽位`;
+      state.selectedPresetIdx = -1;
+      state.dirty = false;
+      renderAll(true);
+      scheduleSyncDraft();
+      showToast('已切换为全部合并模式（跑图时自动清空其余槽位防重复）');
+      return;
+    }
+
+    const nextSlotId = btn.dataset.slotId || '';
+    const nextSlot = slots.find((s) => s.slotId === nextSlotId);
+    if (!nextSlot) return;
+    if (state.draft.loraMode === 'slot' && state.draft.activeLoraSlotId === nextSlotId) return;
+
+    if (state.draft.loraMode === 'slot') {
+      syncActiveSlotRows();
+    }
+    state.draft.loraMode = 'slot';
+    state.draft.activeLoraSlotId = nextSlotId;
+    state.draft.rows = structuredClone(state.draft.slotRows?.[nextSlotId] || []);
+    state.draft.presetName = nextSlot.label;
+    state.selectedPresetIdx = state.presets.presets.findIndex((p) => p.n === nextSlot.label);
+    state.dirty = false;
+    renderAll(true);
+    scheduleSyncDraft();
+    showToast(`已切换至槽位：${nextSlot.label}`);
   });
 
   ddSweep = new EfDropdown($('dd-sweep'), (val) => {

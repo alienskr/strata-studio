@@ -653,6 +653,152 @@ try {
     }
   }
 
+  // 14. Multi-slot LoRA manager analysis & injection (serial + mixed + branched)
+  {
+    const dualSerial = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'krea2.safetensors' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'clip.safetensors' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'vae.safetensors' } },
+      '12': {
+        class_type: 'Lora Loader (LoraManager)',
+        _meta: { title: '角色 LoRA' },
+        inputs: {
+          model: ['1', 0],
+          clip: ['2', 0],
+          text: '<lora:char_a:0.90>',
+          loras: { __value__: [{ name: 'char_a.safetensors', strength: 0.9, active: true }] },
+        },
+      },
+      '35': {
+        class_type: 'Lora Loader (LoraManager)',
+        _meta: { title: '画风 LoRA' },
+        inputs: {
+          model: ['12', 0],
+          clip: ['12', 1],
+          text: '<lora:style_b:0.60>',
+          loras: { __value__: [{ name: 'style_b.safetensors', strength: 0.6, active: true }] },
+        },
+      },
+      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['35', 1], text: 'dual lora prompt' } },
+      '8': { class_type: 'KSampler', inputs: { model: ['35', 0], positive: ['5', 0], negative: ['5', 0], seed: 7 } },
+      '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+      '10': { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'dual' } },
+    };
+    const dsAn = wf.analyzeWorkflow(dualSerial);
+    assert.equal(dsAn.loraSlots?.length, 2, 'Should discover both serial LoRA managers');
+    assert.equal(dsAn.loraSlots[0].slotId, 'node:12');
+    assert.equal(dsAn.loraSlots[1].slotId, 'node:35');
+    assert.equal(dsAn.loraSlots[0].title, '角色 LoRA');
+    assert.equal(dsAn.loraSlots[1].title, '画风 LoRA');
+    assert.equal(dsAn.canMergeSlots, true);
+    assert.equal(dsAn.rows.length, 2);
+
+    // Slot mode: edit #35 only, keep #12 intact (or updated via slotRows)
+    const slotInj = wf.injectWorkflow(dualSerial, dsAn, {
+      loraMode: 'slot',
+      activeLoraSlotId: 'node:35',
+      rows: [{ id: 'style_c.safetensors', w: 0.5, on: true }],
+      slotRows: {
+        'node:12': [{ id: 'char_a.safetensors', w: 0.85, on: true }],
+        'node:35': [{ id: 'style_b.safetensors', w: 0.6, on: true }],
+      },
+      seed: 100,
+      lockSeed: true,
+    });
+    assert.equal(slotInj.modifiedApi['12'].inputs.text, '<lora:char_a:0.85>');
+    assert.equal(slotInj.modifiedApi['35'].inputs.text, '<lora:style_c:0.50>');
+
+    // Merged mode: write combined stack to #35, clear #12 to avoid double application
+    const mergedInj = wf.injectWorkflow(dualSerial, dsAn, {
+      loraMode: 'merged',
+      rows: [
+        { id: 'char_a.safetensors', w: 0.9, on: true },
+        { id: 'style_c.safetensors', w: 0.5, on: true },
+      ],
+      seed: 100,
+      lockSeed: true,
+    });
+    assert.equal(mergedInj.modifiedApi['12'].inputs.text, '');
+    assert.equal(mergedInj.modifiedApi['12'].inputs.loras.__value__.length, 0);
+    assert.equal(mergedInj.modifiedApi['35'].inputs.text, '<lora:char_a:0.90> <lora:style_c:0.50>');
+
+    // Mixed serial: Power Lora Loader -> HanaLoRAManager
+    const mixedSerial = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'moss.safetensors' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'clip.safetensors' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'vae.safetensors' } },
+      '12': {
+        class_type: 'Power Lora Loader (rgthree)',
+        _meta: { title: '角色' },
+        inputs: {
+          model: ['1', 0],
+          clip: ['2', 0],
+          lora_1: { on: true, lora: 'char_mix.safetensors', strength: 0.8 },
+        },
+      },
+      '35': {
+        class_type: 'HanaLoRAManager',
+        _meta: { title: '画风' },
+        inputs: {
+          model: ['12', 0],
+          clip: ['12', 1],
+          stack: JSON.stringify({ n: 'StyleStack', rows: [{ id: 'style_mix.safetensors', w: 0.5, on: true }] }),
+        },
+      },
+      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['35', 1], text: 'mix' } },
+      '8': { class_type: 'KSampler', inputs: { model: ['35', 0], positive: ['5', 0], negative: ['5', 0], seed: 1 } },
+      '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+      '10': { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'mix' } },
+    };
+    const mxAn = wf.analyzeWorkflow(mixedSerial);
+    assert.equal(mxAn.loraSlots?.length, 2);
+    assert.equal(mxAn.canMergeSlots, true);
+    const mxMerged = wf.injectWorkflow(mixedSerial, mxAn, {
+      loraMode: 'merged',
+      rows: mxAn.rows,
+      seed: 2,
+      lockSeed: true,
+    });
+    assert.equal(mxMerged.modifiedApi['12'].inputs.lora_1, undefined, 'Upstream Power Lora Loader should be cleared in merged mode');
+    const mxStack = JSON.parse(mxMerged.modifiedApi['35'].inputs.stack);
+    assert.equal(mxStack.rows.length, 2);
+
+    // Branched (non-serial) dual managers
+    const branched = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'krea2.safetensors' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'clip.safetensors' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'vae.safetensors' } },
+      '12': {
+        class_type: 'Power Lora Loader (rgthree)',
+        inputs: { model: ['1', 0], clip: ['2', 0], lora_1: { on: true, lora: 'a.safetensors', strength: 0.7 } },
+      },
+      '35': {
+        class_type: 'Power Lora Loader (rgthree)',
+        inputs: { model: ['1', 0], clip: ['2', 0], lora_1: { on: true, lora: 'b.safetensors', strength: 0.4 } },
+      },
+      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: 'branch' } },
+      '8': { class_type: 'KSampler', inputs: { model: ['12', 0], positive: ['5', 0], negative: ['5', 0], seed: 1 } },
+      '9': { class_type: 'KSampler', inputs: { model: ['35', 0], positive: ['5', 0], negative: ['5', 0], seed: 1 } },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+      '11': { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: 'br' } },
+    };
+    const brAn = wf.analyzeWorkflow(branched);
+    assert.equal(brAn.loraSlots?.length, 2);
+    assert.equal(brAn.canMergeSlots, false, 'Non-serial branched managers must disable merged takeover');
+
+    // resolveEffectiveMultiSlotRows
+    const eff = wf.resolveEffectiveMultiSlotRows(dsAn, {
+      loraMode: 'slot',
+      activeLoraSlotId: 'node:35',
+      rows: [{ id: 'style_new.safetensors', w: 0.4, on: true }],
+      slotRows: { 'node:12': [{ id: 'char_a.safetensors', w: 0.9, on: true }] },
+    });
+    assert.equal(eff.length, 2);
+    assert.equal(eff[0].id, 'char_a.safetensors');
+    assert.equal(eff[1].id, 'style_new.safetensors');
+    console.log('PASS: multi-slot LoRA managers (serial, mixed, branched, slot & merged injection)');
+  }
+
   console.log('ALL WORKFLOW TESTS PASSED');
 } finally {
   if (fs.existsSync(tmpMod)) fs.unlinkSync(tmpMod);
