@@ -3377,7 +3377,45 @@ body.is-resizing .stack-row {
   flex-shrink: 0;
 }
 .lib-name, .src-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .lib-sub, .src-sub { font-family: var(--ef-font-ui); font-size: 10px; color: var(--ef-ink-2); }
+.lib-other-slot {
+  font-family: var(--ef-font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+  line-height: 14px;
+  border: 1px solid var(--ef-rule);
+  color: var(--ef-ink-2);
+  background: var(--ef-paper);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.lib-add-btn,
+.lib-in-stack {
+  min-width: 72px;
+  justify-content: center;
+}
+.lib-in-stack {
+  --wipe: var(--ef-danger);
+  border-color: var(--ef-rule);
+  color: var(--ef-ink-2);
+}
+.lib-in-stack .lib-lbl-hover { display: none; }
+.lib-in-stack:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--ef-danger);
+  color: #FFFFFF;
+}
+:root[data-theme="dark"] .lib-in-stack:is(:hover, :focus-visible):not(:disabled) {
+  color: #161616;
+}
+.lib-in-stack:is(:hover, :focus-visible):not(:disabled) .lib-lbl-idle { display: none; }
+.lib-in-stack:is(:hover, :focus-visible):not(:disabled) .lib-lbl-hover { display: inline; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--ef-rule); padding-bottom: 6px; }
 .ef-tab {
@@ -3794,6 +3832,8 @@ body.is-resizing .stack-row {
     min-height: 40px;
     font-size: 14px;
   }
+  .lib-in-stack .lib-lbl-idle { display: none; }
+  .lib-in-stack .lib-lbl-hover { display: inline; }
 }
 
 @media (max-width: 540px) {

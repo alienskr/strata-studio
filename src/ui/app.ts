@@ -2065,15 +2065,20 @@ function renderPresets() {
   renderAttachButtons();
 }
 
+function sameLoraId(a: string, b: string): boolean {
+  const na = norm(a).trim().toLowerCase();
+  const nb = norm(b).trim().toLowerCase();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const sa = na.replace(/\.[^/.]+$/, '');
+  const sb = nb.replace(/\.[^/.]+$/, '');
+  if (sa === sb) return true;
+  return displayName(a).toLowerCase() === displayName(b).toLowerCase();
+}
+
 function isLoraMissingLocally(id: string): boolean {
   if (!state.online || state.loras.length === 0) return false;
-  const n = norm(id).toLowerCase();
-  const stem = n.replace(/\.[^/.]+$/, '');
-  const base = displayName(id).toLowerCase();
-  return !state.loras.some((raw) => {
-    const c = norm(raw).toLowerCase();
-    return c === n || c.replace(/\.[^/.]+$/, '') === stem || displayName(raw).toLowerCase() === base;
-  });
+  return !state.loras.some((raw) => sameLoraId(raw, id));
 }
 
 function renderStack(animateNew = false) {
@@ -2759,9 +2764,8 @@ function renderLibrary(animate = false) {
 
   $('lib-fav-only').classList.toggle('active', state.libFavOnly);
   const q = state.libSearch.trim().toLowerCase();
-  const favSet = new Set(state.presets.fav.map(norm));
   const filtered = state.loras.filter((l) => {
-    if (state.libFavOnly && !favSet.has(norm(l))) return false;
+    if (state.libFavOnly && !state.presets.fav.some((f) => sameLoraId(f, l))) return false;
     if (state.libFolder !== 'ALL' && folderOf(l) !== state.libFolder) return false;
     if (q && !l.toLowerCase().includes(q)) return false;
     return true;
@@ -2773,23 +2777,38 @@ function renderLibrary(animate = false) {
     return;
   }
 
-  const inStack = new Set(state.draft.rows.map((r) => norm(r.id)));
+  const isInStack = (id: string) => state.draft.rows.some((r) => sameLoraId(r.id, id));
+  const multiSlots =
+    (state.activeWorkflow.loraSlots || []).length >= 2 && state.draft.loraMode === 'slot'
+      ? (state.activeWorkflow.loraSlots || []).filter((s) => s.slotId !== state.draft.activeLoraSlotId)
+      : [];
+  const otherSlotLabel = (id: string): string => {
+    if (multiSlots.length === 0) return '';
+    const hit = multiSlots.find((s) => (state.draft.slotRows?.[s.slotId] || []).some((r) => sameLoraId(r.id, id)));
+    return hit ? (hit.nodeId ? `已在 #${hit.nodeId}` : `已在 ${hit.title}`) : '';
+  };
+
   listEl.innerHTML = filtered
     .slice(0, 120)
     .map((l) => {
-      const isFav = favSet.has(norm(l));
-      const added = inStack.has(norm(l));
+      const isFav = state.presets.fav.some((f) => sameLoraId(f, l));
+      const added = isInStack(l);
+      const otherNote = !added ? otherSlotLabel(l) : '';
+      const otherHtml = otherNote ? `<span class="lib-other-slot" title="此 LoRA 已存在于另一槽位">${esc(otherNote)}</span>` : '';
       const cov = coverCache.get(l);
       const covHtml = cov ? `<img src="${cov}" alt="" />` : `<span>LORA</span>`;
+      const actionBtn = added
+        ? `<button class="ef-btn lib-in-stack" data-lib-add="${esc(l)}" data-in-stack="1" type="button" title="点击从当前 LoRA 栈中移除"><span class="lib-lbl-idle">已在栈</span><span class="lib-lbl-hover">移出栈</span></button>`
+        : `<button class="ef-btn go lib-add-btn" data-lib-add="${esc(l)}" data-in-stack="0" type="button">+ 加入</button>`;
       return `
       <div class="lib-item">
         <div class="lib-cover" data-cover="${esc(l)}">${covHtml}</div>
         <div class="lib-meta">
           <div class="lib-name" title="${esc(l)}">${esc(displayName(l))}</div>
-          <div class="lib-sub">${esc(folderOf(l))}</div>
+          <div class="lib-sub-row"><span class="lib-sub">${esc(folderOf(l))}</span>${otherHtml}</div>
         </div>
         <button class="ef-chip ${isFav ? 'active' : ''}" data-lib-fav="${esc(l)}" type="button" title="收藏">★</button>
-        <button class="ef-btn ${added ? '' : 'go'}" data-lib-add="${esc(l)}" type="button">${added ? '已在栈' : '+ 加入'}</button>
+        ${actionBtn}
       </div>`;
     })
     .join('');
@@ -5257,6 +5276,19 @@ function wireEvents() {
     state.libFolder = btn.dataset.folder || 'ALL';
     renderLibrary(true);
   });
+  $('lib-list').addEventListener(
+    'error',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'IMG') return;
+      const box = target.closest('.lib-cover') as HTMLElement | null;
+      if (!box) return;
+      const loraId = box.dataset.cover || '';
+      if (loraId) coverCache.set(loraId, null);
+      box.innerHTML = '<span>LORA</span>';
+    },
+    true,
+  );
   $('lib-list').addEventListener('click', async (e) => {
     const coverEl = (e.target as HTMLElement).closest('.lib-cover') as HTMLElement | null;
     if (coverEl) {
@@ -5276,8 +5308,8 @@ function wireEvents() {
     const favBtn = (e.target as HTMLElement).closest('button[data-lib-fav]') as HTMLButtonElement | null;
     if (favBtn) {
       const id = norm(favBtn.dataset.libFav!);
-      const idx = state.presets.fav.findIndex((f) => norm(f) === id);
-      if (idx >= 0) state.presets.fav.splice(idx, 1);
+      const idx = state.presets.fav.findIndex((f) => sameLoraId(f, id));
+      if (idx >= 0) state.presets.fav = state.presets.fav.filter((f) => !sameLoraId(f, id));
       else state.presets.fav.push(id);
       renderLibrary(false);
       callTool('app_save_presets', state.presets).catch(() => {});
@@ -5286,7 +5318,14 @@ function wireEvents() {
     const addBtn = (e.target as HTMLElement).closest('button[data-lib-add]') as HTMLButtonElement | null;
     if (addBtn) {
       const id = norm(addBtn.dataset.libAdd!);
-      if (!state.draft.rows.some((r) => norm(r.id) === id)) {
+      const exists = state.draft.rows.some((r) => sameLoraId(r.id, id));
+      if (exists) {
+        state.draft.rows = state.draft.rows.filter((r) => !sameLoraId(r.id, id));
+        renderStack(false);
+        scheduleSyncDraft();
+        renderLibrary(false);
+        showToast(`已移出栈：${displayName(id)}`);
+      } else {
         state.draft.rows.push({ id, w: 0.7, on: true });
         renderStack(true);
         scheduleSyncDraft();

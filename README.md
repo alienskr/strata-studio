@@ -21,10 +21,10 @@ node "$HOME/.gemini/config/plugins/strata-studio/scripts/install.mjs" --with-pro
 node "$HOME/.gemini/config/plugins/strata-studio/scripts/uninstall.mjs" --purge-data --remove-prompt-craft
 ```
 
-## Features (v0.7.1)
+## Features (v0.7.2)
 
 ### Plugin Version Display & 1-Click Update
-- **Top-bar version badge & update button**: Shows the running version (`v0.7.1`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
+- **Top-bar version badge & update button**: Shows the running version (`v0.7.2`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
 
 ### 01 LORA — Stack, Sweeps, Compare & Gallery
 - **Zero workflow rewiring**: Automatically parses active LoRA nodes from API-format workflows or captured ComfyUI `/history` runs (`HanaLoRAManager`, `Lora Loader (LoraManager)`, `Power Lora Loader (rgthree)`, and chained `LoraLoader` / `LoraLoaderModelOnly` nodes).
