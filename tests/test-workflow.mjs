@@ -856,6 +856,95 @@ try {
     console.log('PASS: multi-slot LoRA managers (serial, mixed, branched, slot & merged injection)');
   }
 
+  // 15. Image metadata parser (PNG tEXt/iTXt/zTXt + WebP EXIF)
+  {
+    const gMod = path.resolve('.tmp-test-gallery-meta.mjs');
+    await esbuild.build({
+      entryPoints: [path.resolve('src/server/gallery.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: gMod,
+      logLevel: 'silent',
+    });
+    try {
+      const gal = await import(pathToFileURL(gMod).href + '?t=' + Date.now());
+      const wfJson = makeKrea2Fixture();
+      wfJson['1'] = { class_type: 'UNETLoader', inputs: { unet_name: 'krea2.safetensors' } };
+      const wfStr = JSON.stringify(wfJson);
+      const uiStr = JSON.stringify({ nodes: [{ id: 1 }], links: [] });
+
+      // 15a. PNG with tEXt prompt + workflow
+      const pngText = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', (() => { const b = Buffer.alloc(13); b.writeUInt32BE(640, 0); b.writeUInt32BE(960, 4); b[8] = 8; b[9] = 2; return b; })()),
+        pngChunk('tEXt', Buffer.concat([Buffer.from('prompt\0', 'latin1'), Buffer.from(wfStr, 'utf-8')])),
+        pngChunk('tEXt', Buffer.concat([Buffer.from('workflow\0', 'latin1'), Buffer.from(uiStr, 'utf-8')])),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+      const m1 = gal.extractComfyMetadataFromBuffer(pngText, 'test_text.png');
+      assert.equal(m1.format, 'png');
+      assert.equal(m1.width, 640);
+      assert.equal(m1.height, 960);
+      assert.ok(m1.promptGraph);
+      assert.ok(m1.uiWorkflow);
+      const r1 = gal.buildComfyMetadataReport({ ...m1, filename: 'test_text.png' });
+      assert.equal(r1.hasApiWorkflow, true);
+      assert.equal(r1.positivePrompt, 'initial krea2 prompt');
+      assert.ok(r1.loraString.includes('<lora:base_style:0.80>'));
+      assert.ok(r1.models.some((m) => m.name === 'krea2.safetensors'));
+
+      // 15b. PNG with compressed iTXt prompt
+      const compPrompt = zlib.deflateSync(Buffer.from(wfStr, 'utf-8'));
+      const itxtPayload = Buffer.concat([
+        Buffer.from('prompt\0', 'latin1'),
+        Buffer.from([1, 0]),
+        Buffer.from('\0\0', 'latin1'),
+        compPrompt,
+      ]);
+      const pngItxt = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', (() => { const b = Buffer.alloc(13); b.writeUInt32BE(512, 0); b.writeUInt32BE(512, 4); b[8] = 8; b[9] = 2; return b; })()),
+        pngChunk('iTXt', itxtPayload),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+      const m2 = gal.extractComfyMetadataFromBuffer(pngItxt, 'test_itxt.png');
+      assert.ok(m2.promptGraph, 'Compressed iTXt prompt chunk must be inflated and parsed');
+
+      // 15c. PNG with zTXt prompt
+      const ztxtPayload = Buffer.concat([
+        Buffer.from('prompt\0', 'latin1'),
+        Buffer.from([0]),
+        compPrompt,
+      ]);
+      const pngZtxt = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', (() => { const b = Buffer.alloc(13); b.writeUInt32BE(512, 0); b.writeUInt32BE(512, 4); b[8] = 8; b[9] = 2; return b; })()),
+        pngChunk('zTXt', ztxtPayload),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+      const m3 = gal.extractComfyMetadataFromBuffer(pngZtxt, 'test_ztxt.png');
+      assert.ok(m3.promptGraph, 'zTXt prompt chunk must be inflated and parsed');
+
+      // 15d. WebP with EXIF Prompt JSON
+      const exifPayload = Buffer.from(`Exif\0\0Prompt:${wfStr}`, 'utf-8');
+      const padByte = exifPayload.length % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0);
+      const exifLen = Buffer.alloc(4);
+      exifLen.writeUInt32LE(exifPayload.length, 0);
+      const riffBody = Buffer.concat([Buffer.from('WEBP', 'ascii'), Buffer.from('EXIF', 'ascii'), exifLen, exifPayload, padByte]);
+      const riffLen = Buffer.alloc(4);
+      riffLen.writeUInt32LE(riffBody.length, 0);
+      const webpBuf = Buffer.concat([Buffer.from('RIFF', 'ascii'), riffLen, riffBody]);
+      const m4 = gal.extractComfyMetadataFromBuffer(webpBuf, 'test.webp');
+      assert.equal(m4.format, 'webp');
+      assert.ok(m4.promptGraph, 'WebP EXIF Prompt JSON must be parsed');
+
+      console.log('PASS: image metadata parser (PNG tEXt/iTXt/zTXt + WebP EXIF)');
+    } finally {
+      if (fs.existsSync(gMod)) fs.unlinkSync(gMod);
+    }
+  }
+
   console.log('ALL WORKFLOW TESTS PASSED');
 } finally {
   if (fs.existsSync(tmpMod)) fs.unlinkSync(tmpMod);

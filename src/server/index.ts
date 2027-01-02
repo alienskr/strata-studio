@@ -7,8 +7,22 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { ComfyClient } from './comfy.js';
 import { listDirectoriesSafe, pickDirectoryNative } from './folder-picker.js';
-import { extractPngPromptGraph, listGallery } from './gallery.js';
-import { copyImageToClipboardNative, readClipboardTextNative, saveImageAsNative, trashOrDeleteFileNative, trashOrDeleteFilesBatchNative } from './image-actions.js';
+import {
+  buildComfyMetadataReport,
+  extractComfyMetadataFromBuffer,
+  extractComfyMetadataFromFile,
+  extractPngPromptGraph,
+  listGallery,
+  type RawImageMetadata,
+} from './gallery.js';
+import {
+  copyImageToClipboardNative,
+  copyWorkflowFileToClipboardNative,
+  readClipboardTextNative,
+  saveImageAsNative,
+  trashOrDeleteFileNative,
+  trashOrDeleteFilesBatchNative,
+} from './image-actions.js';
 import { PrevisStore, queryPrevisPipeline } from './previs.js';
 import { checkPluginUpdate, readInstalledVersion, runPluginUpdate } from './plugin-updater.js';
 import { getPromptCraftStatus, installPromptCraftSkill } from './skill-installer.js';
@@ -141,6 +155,7 @@ function compactRun(r: RunRecord) {
     durationMs: r.durationMs,
     hasImage: Boolean(r.localOutputPath || r.comfyImage),
     localOutputPath: r.localOutputPath || null,
+    comfyImage: r.comfyImage || null,
     error: r.error || null,
     sweepGroup: r.sweepGroup || null,
     sweepValue: typeof r.sweepValue === 'number' ? r.sweepValue : null,
@@ -923,15 +938,22 @@ registerAppTool(
 
 registerAppTool(
   'app_load_workflow',
-  'Load a workflow from workspace API JSON file, a local PNG image with embedded ComfyUI metadata, or ComfyUI history promptId.',
+  'Load a workflow from workspace API JSON file, raw API JSON object, a local PNG image with embedded ComfyUI metadata, or ComfyUI history promptId.',
   {
     workflowPath: z.string().optional(),
+    workflowJson: z.record(z.string(), z.any()).optional(),
+    workflowTitle: z.string().optional(),
     historyPromptId: z.string().optional(),
     imagePath: z.string().optional(),
   },
-  async ({ workflowPath, historyPromptId, imagePath }) => {
+  async ({ workflowPath, workflowJson, workflowTitle, historyPromptId, imagePath }) => {
     try {
-      if (historyPromptId) {
+      if (workflowJson) {
+        if (!isApiWorkflow(workflowJson)) {
+          return errResult('该工作流不是有效的 ComfyUI API 格式图');
+        }
+        applyLoadedWorkflow('history', (workflowTitle || '拖入图片工作流').trim(), workflowJson);
+      } else if (historyPromptId) {
         const hist = await comfy.getHistoryItem(store.state.comfyUrl, historyPromptId);
         const graph = Array.isArray(hist?.prompt) ? hist.prompt[2] : null;
         if (!graph || !isApiWorkflow(graph)) {
@@ -1036,7 +1058,7 @@ registerAppTool(
         }
         applyLoadedWorkflow('file', path.basename(resolved), raw, { path: resolved.replace(/\\/g, '/') });
       } else {
-        return errResult('请提供 workflowPath、historyPromptId 或 imagePath');
+        return errResult('请提供 workflowPath、workflowJson、historyPromptId 或 imagePath');
       }
       return okJson('ok', compactSnapshot(false));
     } catch (err: any) {
@@ -1557,6 +1579,134 @@ registerAppTool(
   },
 );
 
+async function resolveImageMetadataReport(args: {
+  imageDataUri?: string;
+  imagePath?: string;
+  promptId?: string;
+  runId?: string;
+  comfyImage?: { filename: string; subfolder: string; type: 'output' | 'temp' | 'input' };
+  filename?: string;
+}) {
+  let rawMeta: RawImageMetadata = {
+    format: 'unknown',
+    width: null,
+    height: null,
+    promptGraph: null,
+    uiWorkflow: null,
+    rawParameters: null,
+  };
+  let fallbackRun: RunRecord | null = null;
+  let resolvedFilename = (args.filename || '').trim();
+
+  if (args.imageDataUri) {
+    const m = args.imageDataUri.match(/^data:image\/([^;]+);base64,(.+)$/is);
+    if (!m) throw new Error('仅支持有效的图片 Data URI（PNG / WebP / JPEG）');
+    const buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length === 0 || buf.length > 35 * 1024 * 1024) {
+      throw new Error('图片为空或超过 35MB 大小限制');
+    }
+    rawMeta = extractComfyMetadataFromBuffer(buf, resolvedFilename);
+    if (!resolvedFilename) resolvedFilename = 'dropped_image.png';
+  } else if (args.runId) {
+    const run = store.state.runs.find((r) => r.id === args.runId);
+    if (!run) throw new Error(`找不到对比记录: ${args.runId}`);
+    fallbackRun = run;
+    resolvedFilename = resolvedFilename || (run.localOutputPath ? path.basename(run.localOutputPath) : run.workflowTitle || `run_${run.index}.png`);
+    if (run.localOutputPath && fs.existsSync(run.localOutputPath)) {
+      rawMeta = extractComfyMetadataFromFile(run.localOutputPath);
+    }
+    if (!rawMeta.promptGraph && run.promptId && !run.promptId.startsWith('local_img_')) {
+      const hist = await comfy.getHistoryItem(store.state.comfyUrl, run.promptId).catch(() => null);
+      const g = Array.isArray(hist?.prompt) ? hist.prompt[2] : null;
+      if (g && isApiWorkflow(g)) rawMeta.promptGraph = g;
+    }
+  } else if (args.imagePath) {
+    const safe = resolveSafeImagePath(store.state.workspaceDir, store.state.outputDir, args.imagePath);
+    if (!safe || !fs.existsSync(safe)) {
+      throw new Error('图片不存在或不在允许的工作区 / 输出目录内');
+    }
+    resolvedFilename = resolvedFilename || path.basename(safe);
+    rawMeta = extractComfyMetadataFromFile(safe);
+  } else if (args.promptId) {
+    const hist = await comfy.getHistoryItem(store.state.comfyUrl, args.promptId).catch(() => null);
+    const g = Array.isArray(hist?.prompt) ? hist.prompt[2] : null;
+    if (g && isApiWorkflow(g)) rawMeta.promptGraph = g;
+    resolvedFilename = resolvedFilename || `history_${args.promptId.slice(0, 8)}.png`;
+  } else if (args.comfyImage) {
+    const src = await resolveImageSource({ comfyImage: args.comfyImage });
+    if (src.sourceBuffer) {
+      resolvedFilename = resolvedFilename || src.defaultFileName;
+      rawMeta = extractComfyMetadataFromBuffer(src.sourceBuffer, resolvedFilename);
+    }
+  } else {
+    throw new Error('请提供 imageDataUri、imagePath、runId、promptId 或 comfyImage');
+  }
+
+  return buildComfyMetadataReport({
+    promptGraph: rawMeta.promptGraph,
+    uiWorkflow: rawMeta.uiWorkflow,
+    rawParameters: rawMeta.rawParameters,
+    width: rawMeta.width,
+    height: rawMeta.height,
+    format: rawMeta.format,
+    filename: resolvedFilename || 'image.png',
+    fallbackRun,
+  });
+}
+
+registerAppTool(
+  'app_inspect_image_metadata',
+  'Extract and analyze ComfyUI workflow, LoRAs, prompts, seed, models, and sampler metadata from a dropped image, local file, run record, or ComfyUI history item.',
+  {
+    imageDataUri: z.string().optional(),
+    ...ImageSourceArgsSchema,
+    promptId: z.string().optional(),
+    runId: z.string().optional(),
+    filename: z.string().optional(),
+  },
+  async (args) => {
+    try {
+      const report = await resolveImageMetadataReport(args);
+      return okJson('ok', { ok: true, report });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  'app_copy_workflow_file',
+  'Write a ComfyUI workflow JSON to a temporary .json file and copy the file object onto the OS clipboard.',
+  {
+    workflowJson: z.string().optional(),
+    ...ImageSourceArgsSchema,
+    promptId: z.string().optional(),
+    runId: z.string().optional(),
+    filename: z.string().optional(),
+  },
+  async (args) => {
+    try {
+      let content = (args.workflowJson || '').trim();
+      let filename = (args.filename || '').trim();
+      if (!content) {
+        const report = await resolveImageMetadataReport(args);
+        if (!report.workflowJson) {
+          return errResult('该图片或记录不包含可导出的工作流 JSON');
+        }
+        content = report.workflowJson;
+        if (!filename) filename = report.workflowFilename;
+      }
+      const res = await copyWorkflowFileToClipboardNative({
+        filename: filename || 'strata_workflow.json',
+        content,
+      });
+      return okJson('ok', { ok: true, ...res, filename: filename || 'strata_workflow.json' });
+    } catch (err: any) {
+      return errResult(err?.message || String(err));
+    }
+  },
+);
+
 registerAppTool(
   'app_add_exemplar',
   'Save a local image, uploaded image data URI, or a completed STRATA run as an exemplar under a composition playbook.',
@@ -1566,11 +1716,18 @@ registerAppTool(
     title: z.string().min(1),
     imagePath: z.string().optional(),
     imageDataUri: z.string().optional(),
+    comfyImage: z
+      .object({
+        filename: z.string().min(1),
+        subfolder: z.string().default(''),
+        type: z.enum(['output', 'temp', 'input']).default('output'),
+      })
+      .optional(),
     fileName: z.string().optional(),
     runId: z.string().optional(),
     note: z.string().optional(),
   },
-  async ({ compositionId, playbookId, title, imagePath, imageDataUri, fileName, runId, note }) => {
+  async ({ compositionId, playbookId, title, imagePath, imageDataUri, comfyImage, fileName, runId, note }) => {
     let resolvedPath = '';
     let seed: number | undefined;
     let rows: LoraRow[] | undefined;
@@ -1617,6 +1774,18 @@ registerAppTool(
       const safe = resolveSafeImagePath(store.state.workspaceDir, store.state.outputDir, imagePath);
       if (!safe) return errResult('图片路径无效或不在工作区 / 输出目录内');
       resolvedPath = safe.replace(/\\/g, '/');
+    } else if (comfyImage) {
+      const src = await resolveImageSource({ comfyImage });
+      if (!src.sourceBuffer) return errResult('无法从 ComfyUI 读取该图片以收录模范');
+      const ext = path.extname(src.defaultFileName) || '.png';
+      const baseSlug = title || src.defaultFileName.replace(/\.[^/.]+$/, '');
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      const rand3 = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+      const exDir = path.join(store.state.outputDir, 'exemplars');
+      ensureDir(exDir);
+      const localPath = path.join(exDir, `ex_${sanitizeFileSlug(baseSlug)}_${stamp}_${rand3}${ext}`);
+      fs.writeFileSync(localPath, src.sourceBuffer);
+      resolvedPath = localPath.replace(/\\/g, '/');
     } else {
       return errResult('请上传本地图片、提供 runId 或填写图片路径');
     }

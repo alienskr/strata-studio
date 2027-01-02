@@ -32,7 +32,7 @@ export interface StartedWebServer {
   url: string;
 }
 
-const MAX_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_BODY_BYTES = 40 * 1024 * 1024;
 
 function guessMime(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();

@@ -21,10 +21,10 @@ node "$HOME/.gemini/config/plugins/strata-studio/scripts/install.mjs" --with-pro
 node "$HOME/.gemini/config/plugins/strata-studio/scripts/uninstall.mjs" --purge-data --remove-prompt-craft
 ```
 
-## Features (v0.7.3)
+## Features (v0.8.0)
 
 ### Plugin Version Display & 1-Click Update
-- **Top-bar version badge & update button**: Shows the running version (`v0.7.3`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
+- **Top-bar version badge & update button**: Shows the running version (`v0.8.0`) directly beside the brand mark, checks GitHub silently on startup, lights an amber indicator when a newer commit/release is available, and updates cleanly via `git pull --ff-only` or zipball fallback (automatically running `npm install` when dependencies change and rebuilding `dist/`).
 
 ### 01 LORA — Stack, Sweeps, Compare & Gallery
 - **Zero workflow rewiring**: Automatically parses active LoRA nodes from API-format workflows or captured ComfyUI `/history` runs (`HanaLoRAManager`, `Lora Loader (LoraManager)`, `Power Lora Loader (rgthree)`, and chained `LoraLoader` / `LoraLoaderModelOnly` nodes).
@@ -34,7 +34,9 @@ node "$HOME/.gemini/config/plugins/strata-studio/scripts/uninstall.mjs" --purge-
 - **Preset sync**: Reads and writes `hana-lora-presets-v1.json` to ComfyUI `/userdata/` when online, with local persistence in `${PLUGIN_DATA}/presets.json`.
 - **Same-seed rerun & single-LoRA weight sweep**: Lock a seed and rerun with adjusted weights, or sweep one LoRA across a weight list (e.g. `0.3, 0.5, 0.7, 0.9`).
 - **Skip second-pass fast compare**: Automatically detects two-pass workflows and lets you skip upscale/refinement passes for fast first-pass comparisons, with 1-click full second-pass rerun.
-- **Side-by-side A/B compare**: Inspect full-resolution runs with synced or independent zoom/pan (`Ctrl+Wheel`, `Wheel`, `Shift+Wheel`, drag), highlighted LoRA weight diffs, and one-click config restore.
+- **Global drag-and-drop ComfyUI metadata inspector**: Drop any PNG/WebP/JPEG anywhere in the Studio to parse embedded workflow, prompt, LoRA, and seed metadata inside an inspector modal with 1-click full or partial capture and copy.
+- **Up to 4-up synced compare (`2联 / 3联 / 4联`)**: Inspect full-resolution runs side by side in 2-, 3-, or 4-up layouts with synced or independent zoom/pan (`Ctrl+Wheel`, `Wheel`, `Shift+Wheel`, drag), multi-column highlighted LoRA weight diffs, and one-click config restore.
+- **Unified Runs & Gallery card actions with hover menus & zero-shift busy states**: Consistent action rows across `// RUNS` (with a refresh button and default-expanded prompt editor) and `// GALLERY`, hover dropdown menus on `捕获 ▾` (all / LoRA / prompt / seed) and `复制元数据 ▾` (metadata / positive prompt / LoRA string / workflow JSON / native clipboard workflow file), and pixel-width-locked Endfield bottom scan-bar feedback for async actions with zero layout shift.
 - **Date-filtered Run Gallery (`// GALLERY`)**: Combines local output images and ComfyUI history with fast header-only PNG metadata parsing (NaN/Infinity-safe), date chips, search, pagination, per-section 3/4/5/6-column density controls (max 6 columns with proportional card scaling on wide panes), 1-click direct workflow capture (`app_load_workflow({ imagePath })`), native **Save As** (Windows Explorer `IFileSaveDialog` / macOS dialog), **Copy Image**, and **Copy Image Metadata**.
 - **Smooth resizable split panes & server WebP thumbnails**: Horizontal and vertical draggable splitters with `rAF` coalescing, drag-time background pause, and optional server-side disk-cached WebP thumbnails (`maxWidth` / `?w=`) while keeping full-resolution originals for A/B compare and lightbox preview.
 

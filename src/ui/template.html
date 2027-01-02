@@ -133,17 +133,17 @@
         </div>
 
         <div class="prompt-toggle-row">
-          <button id="btn-toggle-prompt" class="prompt-toggle" type="button" aria-expanded="false" aria-controls="prompt-body">
+          <button id="btn-toggle-prompt" class="prompt-toggle" type="button" aria-expanded="true" aria-controls="prompt-body">
             <span class="eyebrow">// PROMPT</span>
             <span id="prompt-preview" class="prompt-preview">无提示词内容</span>
             <span id="prompt-caret" class="caret">
-              <span id="prompt-caret-label">展开</span>
+              <span id="prompt-caret-label">收起</span>
               <span class="caret-glyph" aria-hidden="true">▾</span>
             </span>
           </button>
           <button id="btn-prompt-copy-all" class="ef-btn prompt-mini-btn" type="button" title="一键复制正向与反向提示词">复制全部</button>
         </div>
-        <div id="prompt-body" class="ef-collapse" aria-hidden="true">
+        <div id="prompt-body" class="ef-collapse is-open" aria-hidden="false">
           <div class="ef-collapse-inner">
             <div class="prompt-body-pad">
               <div class="prompt-field">
@@ -232,7 +232,8 @@
                 <button class="density-btn" data-cols="6" type="button" aria-pressed="false">6</button>
               </div>
               <span id="runs-counter" class="fields">0 条</span>
-              <button id="btn-open-compare" class="ef-btn" type="button" disabled>A/B 对比</button>
+              <button id="btn-runs-refresh" class="ef-btn" type="button" title="刷新对比记录与状态">刷新</button>
+              <button id="btn-open-compare" class="ef-btn" type="button" disabled>多图对比</button>
               <button id="btn-runs-batch" class="ef-btn" type="button" title="进入批量选择并删除对比记录">批量删除</button>
               <button id="btn-collapse-compare" class="ef-btn pane-collapse-btn" type="button" aria-expanded="true" title="折叠对比记录到底部">
                 <svg class="ef-ico pane-collapse-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -480,27 +481,40 @@
     <div id="source-files" class="source-list hidden"></div>
   </dialog>
 
-  <!-- Compare / Lightbox Dialog -->
-  <dialog id="dlg-compare" class="ef-dialog xwide">
+  <!-- Compare / Lightbox Dialog (2 / 3 / 4-up) -->
+  <dialog id="dlg-compare" class="ef-dialog xwide" data-cmp-cols="2">
     <div class="dlg-head">
       <div>
         <div class="eyebrow">// COMPARE</div>
-        <h3 class="dlg-title">成图检视与 A/B 对比</h3>
+        <h3 class="dlg-title">成图检视与多图对比</h3>
       </div>
       <button class="ef-btn icon-only" data-close="dlg-compare" type="button" aria-label="关闭">×</button>
     </div>
     <div class="compare-selectors">
-      <div class="field-group">
+      <div class="field-group cmp-slot-a">
         <span class="eyebrow">A（基准）</span>
         <div id="dd-cmp-a" class="ef-dd cmp-dd" data-dd="cmp-a"></div>
       </div>
-      <div class="field-group">
+      <div class="field-group cmp-slot-b">
         <span class="eyebrow">B（对比）</span>
         <div id="dd-cmp-b" class="ef-dd cmp-dd" data-dd="cmp-b"></div>
       </div>
+      <div class="field-group cmp-slot-c hidden">
+        <span class="eyebrow">C（对比）</span>
+        <div id="dd-cmp-c" class="ef-dd cmp-dd" data-dd="cmp-c"></div>
+      </div>
+      <div class="field-group cmp-slot-d hidden">
+        <span class="eyebrow">D（对比）</span>
+        <div id="dd-cmp-d" class="ef-dd cmp-dd" data-dd="cmp-d"></div>
+      </div>
     </div>
     <div class="vp-toolbar">
-      <button id="btn-cmp-sync" class="ef-chip is-toggle active" type="button" aria-pressed="true" title="开启后 A/B 两张图同步缩放和平移；关闭后两边独立操作"><svg class="ef-ico ef-ico-on" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,3 5.5,2 8.5,2 9.5,3 9.5,6.5" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.18"/><rect x="6.2" y="8.4" width="1.6" height="2.3" fill="currentColor"/></svg><svg class="ef-ico ef-ico-off" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,2.8 5.5,1.8 8.5,1.8 9.5,2.8 9.5,4.2" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="none"/><line x1="5.2" y1="9.5" x2="8.8" y2="9.5" stroke="currentColor" stroke-width="1.4"/></svg><span id="cmp-sync-label">联动缩放 · 开</span></button>
+      <div id="cmp-count-group" class="density-group" role="group" aria-label="对比数量">
+        <button class="density-btn active" data-cmp-count="2" type="button" aria-pressed="true" title="双联对比 (A/B)">2联</button>
+        <button class="density-btn" data-cmp-count="3" type="button" aria-pressed="false" title="三联对比 (A/B/C)">3联</button>
+        <button class="density-btn" data-cmp-count="4" type="button" aria-pressed="false" title="四联对比 (A/B/C/D)">4联</button>
+      </div>
+      <button id="btn-cmp-sync" class="ef-chip is-toggle active" type="button" aria-pressed="true" title="开启后所有对比图同步缩放和平移；关闭后各自独立操作"><svg class="ef-ico ef-ico-on" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,3 5.5,2 8.5,2 9.5,3 9.5,6.5" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.18"/><rect x="6.2" y="8.4" width="1.6" height="2.3" fill="currentColor"/></svg><svg class="ef-ico ef-ico-off" viewBox="0 0 14 14" width="13" height="13" fill="none" aria-hidden="true"><polyline points="4.5,6.5 4.5,2.8 5.5,1.8 8.5,1.8 9.5,2.8 9.5,4.2" stroke="currentColor" stroke-width="1.6"/><polygon points="2.5,6.5 11.5,6.5 11.5,10.8 9.8,12.5 2.5,12.5" stroke="currentColor" stroke-width="1.5" fill="none"/><line x1="5.2" y1="9.5" x2="8.8" y2="9.5" stroke="currentColor" stroke-width="1.4"/></svg><span id="cmp-sync-label">联动缩放 · 开</span></button>
       <button id="btn-cmp-zoom-out" class="ef-btn icon-only" type="button" title="缩小">−</button>
       <span id="cmp-zoom-label" class="vp-zoom-readout mono">100%</span>
       <button id="btn-cmp-zoom-in" class="ef-btn icon-only" type="button" title="放大">+</button>
@@ -509,15 +523,25 @@
       <span class="vp-hint">Ctrl+滚轮缩放 │ 滚轮上下 │ Shift+滚轮左右 │ 拖拽平移</span>
     </div>
     <div class="compare-grid">
-      <div class="cmp-col">
+      <div class="cmp-col cmp-slot-a">
         <div id="cmp-img-a" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
         <div id="cmp-meta-a" class="cmp-meta"></div>
         <button id="cmp-restore-a" class="ef-btn" type="button">恢复 A 配置</button>
       </div>
-      <div class="cmp-col">
+      <div class="cmp-col cmp-slot-b">
         <div id="cmp-img-b" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
         <div id="cmp-meta-b" class="cmp-meta"></div>
         <button id="cmp-restore-b" class="ef-btn" type="button">恢复 B 配置</button>
+      </div>
+      <div class="cmp-col cmp-slot-c hidden">
+        <div id="cmp-img-c" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
+        <div id="cmp-meta-c" class="cmp-meta"></div>
+        <button id="cmp-restore-c" class="ef-btn" type="button">恢复 C 配置</button>
+      </div>
+      <div class="cmp-col cmp-slot-d hidden">
+        <div id="cmp-img-d" class="cmp-img-box ef-vp-stage" title="Ctrl+滚轮缩放 · 滚轮上下 · Shift+滚轮左右 · 拖拽平移 · 双击切换放大"></div>
+        <div id="cmp-meta-d" class="cmp-meta"></div>
+        <button id="cmp-restore-d" class="ef-btn" type="button">恢复 D 配置</button>
       </div>
     </div>
     <div id="cmp-diff-table" class="cmp-diff-table"></div>
@@ -818,6 +842,73 @@
     </div>
   </dialog>
 
+  <!-- Global Image Drop Metadata Inspector Overlay & Dialog -->
+  <div id="global-drop-overlay" class="global-drop-overlay hidden" aria-hidden="true">
+    <div class="global-drop-frame">
+      <div class="eyebrow">// DROP IMAGE TO INSPECT</div>
+      <div class="global-drop-title">松开即可读取图片 ComfyUI 元数据</div>
+      <div class="fields">支持 PNG / WebP · 自动解析工作流、LoRA 栈、正反向提示词、模型与种子</div>
+    </div>
+  </div>
+
+  <dialog id="dlg-meta" class="ef-dialog xwide">
+    <div class="dlg-head">
+      <div>
+        <div id="meta-eyebrow" class="eyebrow">// METADATA INSPECTOR</div>
+        <h3 id="meta-title" class="dlg-title">图片工作流元数据</h3>
+      </div>
+      <button class="ef-btn icon-only" data-close="dlg-meta" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="meta-layout">
+      <div class="meta-side">
+        <div id="meta-preview-box" class="meta-preview-box">
+          <span class="fields">无预览图</span>
+        </div>
+        <div id="meta-status-pill" class="meta-status-pill">解析中…</div>
+        <div id="meta-file-info" class="fields meta-file-info"></div>
+      </div>
+      <div class="meta-main">
+        <div id="meta-specs" class="meta-specs"></div>
+        <div class="meta-section">
+          <div class="meta-section-head">
+            <span class="eyebrow">// LORAS</span>
+            <button id="btn-meta-copy-lora" class="ef-btn prompt-mini-btn" type="button">复制 LoRA 串</button>
+          </div>
+          <div id="meta-lora-list" class="meta-lora-list"></div>
+        </div>
+        <div class="meta-section">
+          <div class="meta-section-head">
+            <span class="eyebrow">// POSITIVE PROMPT</span>
+            <button id="btn-meta-copy-pos" class="ef-btn prompt-mini-btn" type="button">复制提示词（正向）</button>
+          </div>
+          <pre id="meta-pos-prompt" class="meta-prompt-box"></pre>
+        </div>
+        <div id="meta-neg-section" class="meta-section hidden">
+          <div class="meta-section-head">
+            <span class="eyebrow">// NEGATIVE PROMPT</span>
+            <button id="btn-meta-copy-neg" class="ef-btn prompt-mini-btn" type="button">复制反向提示词</button>
+          </div>
+          <pre id="meta-neg-prompt" class="meta-prompt-box"></pre>
+        </div>
+        <details id="meta-json-details" class="meta-json-details">
+          <summary class="eyebrow">// WORKFLOW JSON（点击展开）</summary>
+          <pre id="meta-json-pre" class="meta-json-pre"></pre>
+        </details>
+      </div>
+    </div>
+    <div class="meta-actions-bar">
+      <button id="btn-meta-copy-meta" class="ef-btn" type="button">复制元数据</button>
+      <button id="btn-meta-copy-json" class="ef-btn" type="button">复制工作流 JSON</button>
+      <button id="btn-meta-copy-file" class="ef-btn" type="button">复制工作流文件</button>
+      <div class="spacer"></div>
+      <button id="btn-meta-cap-lora" class="ef-btn" type="button">仅捕获 LoRA</button>
+      <button id="btn-meta-cap-prompt" class="ef-btn" type="button">仅捕获提示词</button>
+      <button id="btn-meta-cap-seed" class="ef-btn" type="button">仅捕获种子</button>
+      <button id="btn-meta-cap-all" class="ef-btn go" type="button">捕获全部</button>
+    </div>
+  </dialog>
+
+  <div id="card-hover-menu" class="card-hover-menu hidden" role="menu" aria-hidden="true"></div>
   <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
   <script>window.__STRATA_VERSION__="__APP_VERSION__";window.__STRATA_BUILD__="__BUILD_ID__";/*__INLINE_JS__*/</script>
 </body>

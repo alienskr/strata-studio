@@ -279,7 +279,7 @@ try {
   for (const t of appTools) {
     assert.deepEqual(t._meta?.ui?.visibility, ['app'], `${t.name} must be app-only`);
   }
-  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch', 'app_get_skill_status', 'app_install_skill', 'app_check_plugin_update', 'app_update_plugin']) {
+  for (const required of ['app_pick_directory', 'app_get_live_status', 'app_list_directories', 'app_web_control', 'app_list_gallery', 'app_save_image_as', 'app_copy_image', 'app_restart_server', 'app_get_previs_pipeline', 'app_read_clipboard', 'app_delete_gallery_item', 'app_delete_runs_batch', 'app_delete_gallery_batch', 'app_get_skill_status', 'app_install_skill', 'app_check_plugin_update', 'app_update_plugin', 'app_inspect_image_metadata', 'app_copy_workflow_file']) {
     assert.ok(appTools.some((t) => t.name === required), `${required} must be registered`);
   }
   const reportPrevisTool = toolsRes.tools.find((t) => t.name === 'report_previs_stage');
@@ -295,7 +295,7 @@ try {
   assert.equal(item.mimeType, 'text/html;profile=mcp-app');
   assert.ok(item.text.includes('data:font/ttf;base64,'), 'Saira font should be embedded');
   assert.ok(item.text.includes('STRATA Studio'), 'App HTML should contain STRATA Studio');
-  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', `SETTINGS · v${PKG_VERSION}`, 'brand-version', 'btn-update', 'update-dot', 'dlg-update', 'btn-upd-check', 'btn-upd-run', 'update-settings-box', `v${PKG_VERSION}`, 'lora-slot-bar', 'lora-slot-chips', 'lora-slot-hint', 'lib-in-stack', 'lib-lbl-hover', 'ef-dd-del', 'data-act="replace"', 'data-lib-replace']) {
+  for (const marker of ['btn-attach-wf', 'btn-attach-preset', 'btn-pick-ws', 'btn-pick-out', 'data-ract="attach"', 'global-run-bar', 'btn-global-run-detail', '当前无运行中工作流', 'dlg-dir-browser', 'btn-web-open', 'btn-refresh', 'btn-restart', 'STRATA_BUILD:', 'split-lora', 'split-comp', 'ef-splitter', 'btn-cmp-sync', 'btn-cmp-fit', 'btn-prev-fit', 'btn-prev-saveas', 'btn-prev-copyimg', 'ef-vp-stage', 'ef-ico-on', 'ef-ico-off', 'cmp-sync-label', 'popover="manual"', 'grb-actions', 'btn-global-run-abort', 'btn-flow-abort', 'run-thumb-abort', 'data-ract="abort"', 'attached-bar', 'btn-att-clear', 'data-attach-wf', 'data-attach-hist', 'split-runs-v', 'ef-splitter-h', 'runs-pane-header', 'runs-pane-body', 'btn-collapse-compare', 'btn-collapse-gallery', 'pane-collapse-btn', 'is-compare-collapsed', 'is-gallery-collapsed', 'btn-runs-batch', 'btn-gallery-batch', 'runs-batch-bar', 'gallery-batch-bar', 'btn-runs-batch-del', 'btn-gallery-batch-del', 'data-gact="fullpass"', 'flow-previs-pane', 'split-flow', 'neg-prompt-input', 'btn-pos-copy', 'btn-neg-copy', 'btn-prompt-copy-all', 'btn-pos-paste', 'btn-pos-clear', 'btn-neg-paste', 'btn-neg-clear', 'data-gact="delete"', '--ef-contour', 'data:image/svg+xml;base64,', 'btn-toggle-previs', 'skill-settings-box', 'btn-skill-install', 'btn-skill-copy-url', 'set-skill-status', 'previs-install-card', 'gallery-strip', 'gallery-date-chips', 'dd-gallery-date', 'data-gact="capture"', 'data-gact="saveas"', 'data-gact="copyimg"', 'runs-density', 'gallery-density', 'density-btn', 'maxWidth', `SETTINGS · v${PKG_VERSION}`, 'brand-version', 'btn-update', 'update-dot', 'dlg-update', 'btn-upd-check', 'btn-upd-run', 'update-settings-box', `v${PKG_VERSION}`, 'lora-slot-bar', 'lora-slot-chips', 'lora-slot-hint', 'lib-in-stack', 'lib-lbl-hover', 'ef-dd-del', 'data-act="replace"', 'data-lib-replace', 'btn-runs-refresh', 'global-drop-overlay', 'dlg-meta', 'card-hover-menu', 'cmp-count-group', 'dd-cmp-c', 'dd-cmp-d', 'aria-expanded="true"', 'data-hover-menu="capture"', 'data-hover-menu="copy"']) {
     assert.ok(item.text.includes(marker), `App HTML should contain ${marker}`);
   }
   assert.ok(!item.text.includes('--ef-topo-bg'), 'App HTML should not contain legacy --ef-topo-bg');
@@ -953,6 +953,35 @@ try {
     arguments: { imagePath: '../../Windows/win.ini' },
   });
   assert.equal(badCapRes.isError, true, 'Traversal imagePath capture must be rejected');
+
+  // 14e. app_inspect_image_metadata (imagePath & imageDataUri) + workflowJson load
+  const metaByPath = await rpc('tools/call', {
+    name: 'app_inspect_image_metadata',
+    arguments: { imagePath: capturableLocal.localPath },
+  });
+  assert.ok(!metaByPath.isError);
+  assert.equal(metaByPath.structuredContent.ok, true);
+  assert.equal(metaByPath.structuredContent.report.hasApiWorkflow, true);
+  assert.ok(metaByPath.structuredContent.report.rows.length > 0);
+  assert.ok(metaByPath.structuredContent.report.loraString.includes('<lora:'));
+  assert.equal(metaByPath.structuredContent.report.positivePrompt, 'sample prompt');
+
+  const pngBytes = fs.readFileSync(capturableLocal.localPath);
+  const metaByUri = await rpc('tools/call', {
+    name: 'app_inspect_image_metadata',
+    arguments: { imageDataUri: `data:image/png;base64,${pngBytes.toString('base64')}`, filename: 'dropped.png' },
+  });
+  assert.ok(!metaByUri.isError);
+  assert.equal(metaByUri.structuredContent.report.hasApiWorkflow, true);
+  assert.equal(metaByUri.structuredContent.report.filename, 'dropped.png');
+
+  const loadFromJson = await rpc('tools/call', {
+    name: 'app_load_workflow',
+    arguments: { workflowJson: metaByUri.structuredContent.report.promptGraph, workflowTitle: 'dropped.png' },
+  });
+  assert.ok(!loadFromJson.isError);
+  assert.equal(loadFromJson.structuredContent.activeWorkflow.title, 'dropped.png');
+  console.log('PASS: app_inspect_image_metadata (path + dataUri) & app_load_workflow(workflowJson)');
   console.log(`PASS: app_list_gallery (total=${galAll.structuredContent.totalAll}, dates=${galAll.structuredContent.dates.length}, date=${firstDate}) + direct PNG capture`);
 
   // 15. Standalone --web-only smoke test

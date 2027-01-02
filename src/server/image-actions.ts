@@ -498,3 +498,66 @@ foreach ($p in $paths) {
   }
   return { deletedPaths, recycledCount };
 }
+
+const WIN32_COPY_FILE_PS = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$fp = $env:STRATA_COPY_FILE_PATH
+if ([string]::IsNullOrEmpty($fp) -or -not (Test-Path -LiteralPath $fp -PathType Leaf)) {
+  throw 'Workflow file not found'
+}
+$col = New-Object System.Collections.Specialized.StringCollection
+[void]$col.Add($fp)
+[System.Windows.Forms.Clipboard]::SetFileDropList($col)
+[Console]::Out.Write('OK')
+`.trim();
+
+export async function copyWorkflowFileToClipboardNative(opts: {
+  filename: string;
+  content: string;
+}): Promise<{ copied: boolean; filePath: string }> {
+  const safeBase = path
+    .basename((opts.filename || 'strata_workflow.json').trim())
+    .replace(/[\\/:*?"<>|]+/g, '_');
+  const finalName = safeBase.toLowerCase().endsWith('.json') ? safeBase : `${safeBase}.json`;
+  const tmpDir = path.join(os.tmpdir(), 'strata-studio-workflows');
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  // Best-effort cleanup of temp files older than 24h
+  try {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const ent of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+      if (!ent.isFile()) continue;
+      const p = path.join(tmpDir, ent.name);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  } catch {
+    // ignore cleanup failure
+  }
+
+  const filePath = path.join(tmpDir, finalName);
+  fs.writeFileSync(filePath, opts.content, 'utf-8');
+
+  if (process.platform === 'win32') {
+    const encoded = Buffer.from(WIN32_COPY_FILE_PS, 'utf16le').toString('base64');
+    await runExecFile(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-NonInteractive', '-EncodedCommand', encoded],
+      { ...process.env, STRATA_COPY_FILE_PATH: filePath },
+      15_000,
+    );
+    return { copied: true, filePath: filePath.replace(/\\/g, '/') };
+  }
+
+  if (process.platform === 'darwin') {
+    const script = `set the clipboard to POSIX file ${JSON.stringify(filePath)}`;
+    await runExecFile('osascript', ['-e', script], process.env, 15_000);
+    return { copied: true, filePath: filePath.replace(/\\/g, '/') };
+  }
+
+  throw new Error(`当前平台 (${process.platform}) 暂不支持复制文件对象到剪贴板`);
+}

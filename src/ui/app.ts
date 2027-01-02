@@ -207,6 +207,7 @@ interface RunRecord {
   durationMs?: number;
   hasImage: boolean;
   localOutputPath?: string | null;
+  comfyImage?: ComfyImageRef | null;
   error?: string | null;
   sweepGroup?: string | null;
   sweepValue?: number | null;
@@ -728,12 +729,49 @@ const state = {
   atlasPage: 1,
 };
 
+interface ComfyMetadataReport {
+  filename: string;
+  format: string;
+  width: number | null;
+  height: number | null;
+  latentWidth: number | null;
+  latentHeight: number | null;
+  hasApiWorkflow: boolean;
+  hasUiWorkflow: boolean;
+  hasMetadata: boolean;
+  nodeCount: number;
+  loraNodeLabel: string;
+  loraSlotCount: number;
+  presetName: string;
+  rows: LoraRow[];
+  loraString: string;
+  positivePrompt: string;
+  negativePrompt: string;
+  seed: number;
+  hasSecondPass: boolean;
+  secondPassSummary: string;
+  models: Array<{ role: string; name: string }>;
+  sampler: {
+    steps?: number;
+    cfg?: number;
+    samplerName?: string;
+    scheduler?: string;
+    denoise?: number;
+  } | null;
+  workflowJson: string | null;
+  workflowFilename: string;
+  summaryText: string;
+  rawParameters: string | null;
+  promptGraph: Record<string, any> | null;
+}
+
 const CARD_THUMB_W = 480;
 const imageCache = new Map<string, string | null>();
 const coverCache = new Map<string, string | null>();
 const atlasImageCache = new Map<string, string | null>();
 const comfyImgCache = new Map<string, string | null>();
 const cardThumbCache = new Map<string, string>();
+const metaReportCache = new Map<string, ComfyMetadataReport>();
 const MAX_CARD_THUMBS = 240;
 
 function setCardThumbCached(key: string, uri: string) {
@@ -798,8 +836,11 @@ let flowPollTimer: number | null = null;
 let globalStatusTimer: number | null = null;
 let lastGlobalBarSig = '';
 let cmpSyncZoom = true;
+let cmpCount: 2 | 3 | 4 = 2;
 let vpCmpA!: ImageViewport;
 let vpCmpB!: ImageViewport;
+let vpCmpC!: ImageViewport;
+let vpCmpD!: ImageViewport;
 let vpPreview!: ImageViewport;
 let toastHoldTimer: number | null = null;
 let toastHideTimer: number | null = null;
@@ -807,8 +848,16 @@ let removingRow = false;
 let nameDialogMode: 'saveas' | 'new' = 'saveas';
 let libReplaceIdx: number | null = null;
 let exemplarSourceRunId: string | null = null;
+let exemplarSourceGalId: string | null = null;
 let exemplarUploadDataUri: string | null = null;
 let exemplarUploadFileName: string | null = null;
+let activeMetaReport: ComfyMetadataReport | null = null;
+let activeMetaPreviewUrl: string | null = null;
+let hoverMenuTimer: number | null = null;
+let hoverMenuCtx: { kind: 'capture' | 'copy'; src: 'run' | 'gal'; id: string; trigger: HTMLElement } | null = null;
+let runsConfirmTimer: number | null = null;
+let runsConfirmId = '';
+let globalDragDepth = 0;
 let previewAtlasRelPath: string | null = null;
 let previewAttachKey = '';
 let previewAttachText = '';
@@ -825,6 +874,8 @@ let ddPreset!: EfDropdown;
 let ddSweep!: EfDropdown;
 let ddCmpA!: EfDropdown;
 let ddCmpB!: EfDropdown;
+let ddCmpC!: EfDropdown;
+let ddCmpD!: EfDropdown;
 let ddExComp!: EfDropdown;
 let ddExPlay!: EfDropdown;
 let ddPbComp!: EfDropdown;
@@ -858,6 +909,41 @@ function flashDone(el: HTMLElement | null) {
   void el.offsetWidth;
   el.classList.add('is-done');
   window.setTimeout(() => el.classList.remove('is-done'), 620);
+}
+
+async function withButtonBusyLock<T>(
+  btn: HTMLButtonElement | null | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  if (!btn) return task();
+  const rect = btn.getBoundingClientRect();
+  const prevWidth = btn.style.width;
+  const prevMinWidth = btn.style.minWidth;
+  const prevMaxWidth = btn.style.maxWidth;
+  const prevFlex = btn.style.flex;
+  if (rect.width > 0) {
+    const px = `${rect.width.toFixed(2)}px`;
+    btn.style.width = px;
+    btn.style.minWidth = px;
+    btn.style.maxWidth = px;
+    if (btn.classList.contains('grow')) {
+      btn.style.flex = `0 0 ${px}`;
+    }
+  }
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    return await task();
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+    btn.removeAttribute('aria-busy');
+    btn.style.width = prevWidth;
+    btn.style.minWidth = prevMinWidth;
+    btn.style.maxWidth = prevMaxWidth;
+    btn.style.flex = prevFlex;
+  }
 }
 
 function showToast(msg: string) {
@@ -2274,6 +2360,7 @@ function runCardSignature(r: RunRecord): string {
     attachedRunIds.has(r.id) ? 1 : 0,
     runsBatchMode ? 1 : 0,
     selectedRunIds.has(r.id) ? 1 : 0,
+    runsConfirmId === r.id ? 1 : 0,
   ].join('\x1f');
 }
 
@@ -2308,12 +2395,13 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
     ? `<div class="run-error-note" title="${esc(r.error)}">${esc(r.error)}</div>`
     : '';
   const isAttached = attachedRunIds.has(r.id) && canAttachToChat;
-  const attachBtn = r.hasImage
-    ? `<button class="ef-btn${isAttached ? ' is-attached' : ''}" data-ract="attach" data-id="${esc(r.id)}" type="button" title="${IS_WEB_MODE ? '复制该对比图与 LoRA 参数到剪贴板' : (canAttachToChat ? (isAttached ? '点击从聊天框移除此对比图' : '将该对比图与 LoRA 参数附带到聊天输入框') : '当前为全局视图，点击复制对比图信息（从对话右侧面板打开可直接附带）')}">${IS_WEB_MODE ? '复制' : (isAttached ? '已附带' : '附带')}</button>`
+  const attachBtn = r.hasImage && !IS_WEB_MODE && canAttachToChat
+    ? `<button class="ef-btn${isAttached ? ' is-attached' : ''}" data-ract="attach" data-id="${esc(r.id)}" type="button" title="${isAttached ? '点击从聊天框移除此对比图' : '将该对比图与 LoRA 参数附带到聊天输入框'}">${isAttached ? '已附带' : '附带'}</button>`
     : '';
   const collectBtn = r.hasImage
     ? `<button class="ef-btn" data-ract="collect" data-id="${esc(r.id)}" type="button" title="收入构图模范库">收模范</button>`
     : '';
+  const isConfirmingDel = runsConfirmId === r.id;
   const isSelected = runsBatchMode && selectedRunIds.has(r.id);
   const checkHtml = runsBatchMode
     ? `<span class="batch-check" aria-hidden="true">${isSelected ? '✓' : ''}</span>`
@@ -2333,13 +2421,16 @@ function buildRunCardHtml(r: RunRecord, isNew: boolean, sig: string): string {
       <div class="run-diffs">${diffs}</div>
       ${errNote}
       <div class="run-actions">
-        <button class="ef-btn grow" data-ract="restore" data-id="${esc(r.id)}" type="button">恢复</button>
+        <button class="ef-btn go grow" data-ract="capture" data-id="${esc(r.id)}" data-hover-menu="capture" data-hsrc="run" data-hid="${esc(r.id)}" type="button" title="点击捕获全部；悬停可选择仅捕获 LoRA / 提示词 / 种子">捕获<span class="btn-caret" aria-hidden="true">▾</span></button>
         ${fullPassBtn}
         <button class="ef-btn" data-ract="flow" data-id="${esc(r.id)}" type="button" title="查看流程与各节点出图">流程</button>
-        <button class="ef-btn" data-ract="inspect" data-id="${esc(r.id)}" type="button">对比</button>
+        <button class="ef-btn" data-ract="inspect" data-id="${esc(r.id)}" type="button" title="在多图对比弹窗中检视">对比</button>
+        ${r.hasImage ? `<button class="ef-btn" data-ract="saveas" data-id="${esc(r.id)}" type="button" title="将原图另存到本地">另存为</button>` : ''}
+        ${r.hasImage ? `<button class="ef-btn" data-ract="copyimg" data-id="${esc(r.id)}" type="button" title="复制原图到剪贴板">复制图片</button>` : ''}
+        <button class="ef-btn" data-ract="copymeta" data-id="${esc(r.id)}" data-hover-menu="copy" data-hsrc="run" data-hid="${esc(r.id)}" type="button" title="点击复制图片元数据；悬停可选择复制提示词 / LoRA / 工作流 JSON / 文件">复制元数据<span class="btn-caret" aria-hidden="true">▾</span></button>
         ${attachBtn}
         ${collectBtn}
-        <button class="ef-btn danger" data-ract="delete" data-id="${esc(r.id)}" type="button" title="删除此对比记录（不删除本地原图）">删除</button>
+        <button class="ef-btn danger${isConfirmingDel ? ' is-confirming' : ''}" data-ract="delete" data-id="${esc(r.id)}" data-confirm-delete="${isConfirmingDel ? '1' : '0'}" type="button" title="删除此对比记录（不删除本地原图）">${isConfirmingDel ? '确认删除' : '删除'}</button>
       </div>
     </div>
   </article>`;
@@ -2815,6 +2906,10 @@ function openDialog(id: string) {
 
 function closeDialog(id: string) {
   if (id === 'dlg-lib') libReplaceIdx = null;
+  if (id === 'dlg-meta' && activeMetaPreviewUrl) {
+    URL.revokeObjectURL(activeMetaPreviewUrl);
+    activeMetaPreviewUrl = null;
+  }
   const d = $<HTMLDialogElement>(id);
   if (!d.open || d.classList.contains('is-closing')) return;
   openDropdowns.forEach((dd) => dd.close(true));
@@ -3016,6 +3111,20 @@ async function openSourceDialog() {
   }
 }
 
+const CMP_LABELS = ['A', 'B', 'C', 'D'] as const;
+
+function applyCompareLayout() {
+  const dlg = document.getElementById('dlg-compare');
+  if (dlg) dlg.setAttribute('data-cmp-cols', String(cmpCount));
+  document.querySelectorAll('#cmp-count-group button[data-cmp-count]').forEach((btn) => {
+    const active = Number((btn as HTMLElement).dataset.cmpCount) === cmpCount;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('.cmp-slot-c').forEach((el) => el.classList.toggle('hidden', cmpCount < 3));
+  document.querySelectorAll('.cmp-slot-d').forEach((el) => el.classList.toggle('hidden', cmpCount < 4));
+}
+
 async function openCompareDialog(focusRunId?: string) {
   const runs = state.runs;
   if (runs.length === 0) return;
@@ -3024,23 +3133,36 @@ async function openCompareDialog(focusRunId?: string) {
     label: `#${pad2(r.index)} · ${r.presetName}`,
     meta: `Seed ${r.seed}`,
   }));
-  const bId = focusRunId || runs[0].id;
-  const aId = runs.length > 1 ? (runs.find((r) => r.id !== bId)?.id || bId) : bId;
-  ddCmpA.setOptions(opts, aId);
-  ddCmpB.setOptions(opts, bId);
+  const dds = [ddCmpA, ddCmpB, ddCmpC, ddCmpD];
+  const picked: string[] = [];
+  const firstId = focusRunId || runs[0].id;
+  picked.push(firstId);
+  for (let i = 1; i < 4; i++) {
+    const next = runs.find((r) => !picked.includes(r.id))?.id || firstId;
+    picked.push(next);
+  }
+  // Keep A as reference (previous/other) and B as focused run in 2-up mode
+  const slotIds = [picked[1], picked[0], picked[2], picked[3]];
+  dds.forEach((dd, i) => dd.setOptions(opts, slotIds[i]));
+  applyCompareLayout();
   openDialog('dlg-compare');
   await renderComparePair();
 }
 
 async function renderComparePair() {
-  const idA = ddCmpA.getValue();
-  const idB = ddCmpB.getValue();
-  const rA = state.runs.find((r) => r.id === idA);
-  const rB = state.runs.find((r) => r.id === idB);
-  if (!rA || !rB) return;
+  const dds = [ddCmpA, ddCmpB, ddCmpC, ddCmpD];
+  const vps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD];
+  const metaIds = ['cmp-meta-a', 'cmp-meta-b', 'cmp-meta-c', 'cmp-meta-d'];
+  const activeCount = cmpCount;
+  const selectedRuns = dds.slice(0, activeCount).map((dd) => state.runs.find((r) => r.id === dd.getValue()) || null);
 
-  const paintBox = async (vp: ImageViewport, metaId: string, r: RunRecord) => {
+  const paintBox = async (vp: ImageViewport, metaId: string, r: RunRecord | null) => {
     const meta = $(metaId);
+    if (!r) {
+      meta.textContent = '未选择';
+      vp.setPlaceholder('无成图');
+      return;
+    }
     meta.textContent = `#${pad2(r.index)} │ Seed ${r.seed} │ ${r.durationMs ? (r.durationMs / 1000).toFixed(1) + 's' : r.status}`;
     if (!r.hasImage) {
       vp.setPlaceholder('无成图');
@@ -3054,30 +3176,29 @@ async function renderComparePair() {
     if (uri) vp.setImage(uri, `#${r.index}`);
     else vp.setPlaceholder('无法加载图片');
   };
+
   $('cmp-zoom-label').textContent = '100%';
-  await Promise.all([
-    paintBox(vpCmpA, 'cmp-meta-a', rA),
-    paintBox(vpCmpB, 'cmp-meta-b', rB),
-  ]);
+  await Promise.all(selectedRuns.map((r, i) => paintBox(vps[i], metaIds[i], r)));
   requestAnimationFrame(() => {
-    vpCmpA.recomputeLayout();
-    vpCmpB.recomputeLayout();
+    for (let i = 0; i < activeCount; i++) vps[i].recomputeLayout();
   });
 
-  const mapA = new Map(rA.rows.map((r) => [norm(r.id), r]));
-  const mapB = new Map(rB.rows.map((r) => [norm(r.id), r]));
-  const allKeys = Array.from(new Set([...mapA.keys(), ...mapB.keys()]));
+  const maps = selectedRuns.map((r) => new Map((r?.rows || []).map((row) => [norm(row.id), row])));
+  const allKeys = Array.from(new Set(maps.flatMap((m) => Array.from(m.keys()))));
+  const headCols = selectedRuns
+    .map((r, i) => `<th>${CMP_LABELS[i]}${r ? ` (#${pad2(r.index)})` : ''}</th>`)
+    .join('');
   const trs = allKeys
     .map((k) => {
-      const a = mapA.get(k);
-      const b = mapB.get(k);
-      const txtA = a ? (a.on ? a.w.toFixed(2) : 'OFF') : '—';
-      const txtB = b ? (b.on ? b.w.toFixed(2) : 'OFF') : '—';
-      const changed = txtA !== txtB;
-      return `<tr class="${changed ? 'changed' : ''}"><td>${esc(displayName(k))}</td><td>${txtA}</td><td>${txtB}</td></tr>`;
+      const vals = maps.map((m) => {
+        const entry = m.get(k);
+        return entry ? (entry.on ? entry.w.toFixed(2) : 'OFF') : '—';
+      });
+      const changed = new Set(vals).size > 1;
+      return `<tr class="${changed ? 'changed' : ''}"><td>${esc(displayName(k))}</td>${vals.map((v) => `<td>${v}</td>`).join('')}</tr>`;
     })
     .join('');
-  $('cmp-diff-table').innerHTML = `<table class="ef-table"><thead><tr><th>LoRA</th><th>A (#${pad2(rA.index)})</th><th>B (#${pad2(rB.index)})</th></tr></thead><tbody>${trs || '<tr><td colspan="3">无 LoRA</td></tr>'}</tbody></table>`;
+  $('cmp-diff-table').innerHTML = `<table class="ef-table"><thead><tr><th>LoRA</th>${headCols}</tr></thead><tbody>${trs || `<tr><td colspan="${activeCount + 1}">无 LoRA</td></tr>`}</tbody></table>`;
 }
 
 function restoreRun(runId: string) {
@@ -3418,9 +3539,10 @@ function renderGallery() {
         : '';
       const attKey = `gal:${it.id}`;
       const isAtt = attachedSourceWorkflows.has(attKey) && canAttachToChat;
-      const attLabel = (!IS_WEB_MODE && canAttachToChat)
-        ? (isAtt ? '已附带' : '附带')
-        : '复制图片元数据';
+      const attachBtn = !IS_WEB_MODE && canAttachToChat
+        ? `<button class="ef-btn${isAtt ? ' is-attached' : ''}" data-gact="attach" data-gid="${esc(it.id)}" type="button">${isAtt ? '已附带' : '附带'}</button>`
+        : '';
+      const hasFlowTarget = Boolean(it.runId || it.promptId);
       const isSel = galleryBatchMode && selectedGalleryIds.has(it.id);
       const checkHtml = galleryBatchMode
         ? `<span class="batch-check" aria-hidden="true">${isSel ? '✓' : ''}</span>`
@@ -3438,11 +3560,14 @@ function renderGallery() {
           <div class="run-title" title="${esc(it.filename)}">${esc(it.title)}</div>
           <div class="fields">${esc(metaLine)}</div>
           <div class="run-actions">
-            <button class="ef-btn go grow" data-gact="capture" data-gid="${esc(it.id)}" type="button" ${canCapture ? '' : 'disabled'} title="${canCapture ? '直接捕获此图的工作流、LoRA 与种子' : '此图片不包含可捕获的工作流信息'}">捕获</button>
+            <button class="ef-btn go grow" data-gact="capture" data-gid="${esc(it.id)}" ${canCapture ? `data-hover-menu="capture" data-hsrc="gal" data-hid="${esc(it.id)}"` : 'disabled'} type="button" title="${canCapture ? '点击捕获全部；悬停可选择仅捕获 LoRA / 提示词 / 种子' : '此图片不包含可捕获的工作流信息'}">捕获<span class="btn-caret" aria-hidden="true">▾</span></button>
             ${fullPassBtn}
+            <button class="ef-btn" data-gact="flow" data-gid="${esc(it.id)}" type="button" ${hasFlowTarget ? '' : 'disabled'} title="${hasFlowTarget ? '查看流程与各节点出图' : '无关联 ComfyUI 运行记录'}">流程</button>
             <button class="ef-btn" data-gact="saveas" data-gid="${esc(it.id)}" type="button" title="将原图另存到本地">另存为</button>
             <button class="ef-btn" data-gact="copyimg" data-gid="${esc(it.id)}" type="button" title="复制原图到剪贴板">复制图片</button>
-            <button class="ef-btn${isAtt ? ' is-attached' : ''}" data-gact="attach" data-gid="${esc(it.id)}" type="button">${attLabel}</button>
+            <button class="ef-btn" data-gact="copymeta" data-gid="${esc(it.id)}" data-hover-menu="copy" data-hsrc="gal" data-hid="${esc(it.id)}" type="button" title="点击复制图片元数据；悬停可选择复制提示词 / LoRA / 工作流 JSON / 文件">复制元数据<span class="btn-caret" aria-hidden="true">▾</span></button>
+            ${attachBtn}
+            <button class="ef-btn" data-gact="collect" data-gid="${esc(it.id)}" type="button" title="收入构图模范库">收模范</button>
             <button class="ef-btn danger" data-gact="delete" data-gid="${esc(it.id)}" type="button" title="删除此跑图记录（本地文件移入回收站）">删除</button>
           </div>
         </div>
@@ -3938,7 +4063,6 @@ async function handleSaveImageAsAction(src: ImageActionSource | null, btn: HTMLB
     showToast('当前无可用图片来源');
     return;
   }
-  const origText = btn.textContent || '另存为';
   const hasServerSource = Boolean(src.imagePath || src.comfyImageRef);
   if (!hasServerSource || (IS_WEB_MODE && !IS_LOCAL_HOST)) {
     const dlUrl = sourceDownloadUrl(src);
@@ -3951,18 +4075,18 @@ async function handleSaveImageAsAction(src: ImageActionSource | null, btn: HTMLB
     showToast(`已开始下载原图：${src.filename}`);
     return;
   }
-  btn.disabled = true;
-  btn.textContent = '保存中…';
+  let saved = false;
+  let savedPath: string | null = null;
   try {
-    const res = await callTool<{ saved: boolean; cancelled: boolean; path: string | null }>('app_save_image_as', {
-      imagePath: src.imagePath || undefined,
-      comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
-      defaultFileName: src.filename,
-    });
-    if (res.saved) {
-      flashDone(btn);
-      showToast(`已另存为：${res.path || src.filename}`);
-    }
+    const res = await withButtonBusyLock(btn, () =>
+      callTool<{ saved: boolean; cancelled: boolean; path: string | null }>('app_save_image_as', {
+        imagePath: src.imagePath || undefined,
+        comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
+        defaultFileName: src.filename,
+      }),
+    );
+    saved = res.saved;
+    savedPath = res.path;
   } catch (err: any) {
     const msg = String(err?.message || '');
     if (/unknown tool|http 404/i.test(msg)) {
@@ -3970,9 +4094,11 @@ async function handleSaveImageAsAction(src: ImageActionSource | null, btn: HTMLB
     } else {
       showToast(msg || '另存为失败');
     }
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origText;
+    return;
+  }
+  if (saved) {
+    flashDone(btn);
+    showToast(`已另存为：${savedPath || src.filename}`);
   }
 }
 
@@ -3981,30 +4107,26 @@ async function handleCopyImageAction(src: ImageActionSource | null, btn: HTMLBut
     showToast('当前无可用图片来源');
     return;
   }
-  const origText = btn.textContent || '复制图片';
-  btn.disabled = true;
-  btn.textContent = '复制中…';
   try {
-    const hasServerSource = Boolean(src.imagePath || src.comfyImageRef);
-    if (!hasServerSource || (IS_WEB_MODE && !IS_LOCAL_HOST)) {
-      await copyImageSourceViaBrowser(src);
-    } else {
-      try {
-        await callTool('app_copy_image', {
-          imagePath: src.imagePath || undefined,
-          comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
-        });
-      } catch {
+    await withButtonBusyLock(btn, async () => {
+      const hasServerSource = Boolean(src.imagePath || src.comfyImageRef);
+      if (!hasServerSource || (IS_WEB_MODE && !IS_LOCAL_HOST)) {
         await copyImageSourceViaBrowser(src);
+      } else {
+        try {
+          await callTool('app_copy_image', {
+            imagePath: src.imagePath || undefined,
+            comfyImage: !src.imagePath ? (src.comfyImageRef || undefined) : undefined,
+          });
+        } catch {
+          await copyImageSourceViaBrowser(src);
+        }
       }
-    }
+    });
     flashDone(btn);
     showToast('已复制图片到剪贴板');
   } catch (err: any) {
     showToast(err?.message || '复制图片失败');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origText;
   }
 }
 
@@ -4095,13 +4217,27 @@ function wireEvents() {
   vpCmpA = new ImageViewport($('cmp-img-a'), {
     onChange: (norm, pct) => {
       $('cmp-zoom-label').textContent = `${pct}%`;
-      if (cmpSyncZoom && vpCmpB.hasImage()) vpCmpB.applyNormalizedState(norm);
+      if (cmpSyncZoom) [vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount - 1).forEach((v) => v.hasImage() && v.applyNormalizedState(norm));
     },
   });
   vpCmpB = new ImageViewport($('cmp-img-b'), {
     onChange: (norm, pct) => {
       $('cmp-zoom-label').textContent = `${pct}%`;
-      if (cmpSyncZoom && vpCmpA.hasImage()) vpCmpA.applyNormalizedState(norm);
+      if (cmpSyncZoom) [vpCmpA, vpCmpC, vpCmpD].forEach((v, idx) => (idx === 0 || idx + 1 < cmpCount) && v.hasImage() && v.applyNormalizedState(norm));
+    },
+  });
+  vpCmpC = new ImageViewport($('cmp-img-c'), {
+    onChange: (norm, pct) => {
+      $('cmp-zoom-label').textContent = `${pct}%`;
+      if (cmpSyncZoom) {
+        [vpCmpA, vpCmpB, vpCmpD].forEach((v, idx) => (idx < 2 || cmpCount >= 4) && v.hasImage() && v.applyNormalizedState(norm));
+      }
+    },
+  });
+  vpCmpD = new ImageViewport($('cmp-img-d'), {
+    onChange: (norm, pct) => {
+      $('cmp-zoom-label').textContent = `${pct}%`;
+      if (cmpSyncZoom) [vpCmpA, vpCmpB, vpCmpC].forEach((v) => v.hasImage() && v.applyNormalizedState(norm));
     },
   });
   vpPreview = new ImageViewport($('prev-img-box'), {
@@ -4110,42 +4246,66 @@ function wireEvents() {
     },
   });
 
+  $('cmp-count-group').addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button[data-cmp-count]') as HTMLButtonElement | null;
+    if (!btn) return;
+    const next = Number(btn.dataset.cmpCount);
+    if (next !== 2 && next !== 3 && next !== 4) return;
+    if (next === cmpCount) return;
+    cmpCount = next;
+    applyCompareLayout();
+    void renderComparePair();
+  });
+
   $('btn-cmp-sync').addEventListener('click', () => {
     cmpSyncZoom = !cmpSyncZoom;
     const btn = $('btn-cmp-sync');
     btn.classList.toggle('active', cmpSyncZoom);
     btn.setAttribute('aria-pressed', String(cmpSyncZoom));
     $('cmp-sync-label').textContent = cmpSyncZoom ? '联动缩放 · 开' : '联动缩放 · 关';
-    if (cmpSyncZoom && vpCmpA.hasImage() && vpCmpB.hasImage()) {
-      vpCmpB.applyNormalizedState(vpCmpA.getNormalizedState());
+    if (cmpSyncZoom) {
+      const activeVps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount);
+      const leader = activeVps.find((v) => v.hasImage());
+      if (leader) {
+        const norm = leader.getNormalizedState();
+        activeVps.forEach((v) => {
+          if (v !== leader && v.hasImage()) v.applyNormalizedState(norm);
+        });
+      }
     }
-    showToast(cmpSyncZoom ? '已开启 A/B 同步缩放' : '已关闭同步缩放（两边独立操作）');
+    showToast(cmpSyncZoom ? '已开启联动缩放' : '已关闭同步缩放（各图独立操作）');
   });
   $('btn-cmp-zoom-in').addEventListener('click', () => {
-    if (vpCmpA.hasImage()) {
-      vpCmpA.zoomBy(1.25);
-      if (!cmpSyncZoom && vpCmpB.hasImage()) vpCmpB.zoomBy(1.25, undefined, undefined, false);
-    } else if (vpCmpB.hasImage()) {
-      vpCmpB.zoomBy(1.25);
+    const activeVps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount);
+    const leader = activeVps.find((v) => v.hasImage());
+    if (!leader) return;
+    leader.zoomBy(1.25);
+    if (!cmpSyncZoom) {
+      activeVps.forEach((v) => {
+        if (v !== leader && v.hasImage()) v.zoomBy(1.25, undefined, undefined, false);
+      });
     }
   });
   $('btn-cmp-zoom-out').addEventListener('click', () => {
-    if (vpCmpA.hasImage()) {
-      vpCmpA.zoomBy(0.8);
-      if (!cmpSyncZoom && vpCmpB.hasImage()) vpCmpB.zoomBy(0.8, undefined, undefined, false);
-    } else if (vpCmpB.hasImage()) {
-      vpCmpB.zoomBy(0.8);
+    const activeVps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount);
+    const leader = activeVps.find((v) => v.hasImage());
+    if (!leader) return;
+    leader.zoomBy(0.8);
+    if (!cmpSyncZoom) {
+      activeVps.forEach((v) => {
+        if (v !== leader && v.hasImage()) v.zoomBy(0.8, undefined, undefined, false);
+      });
     }
   });
   $('btn-cmp-1to1').addEventListener('click', () => {
-    vpCmpA.setActualSize(false);
-    vpCmpB.setActualSize(false);
-    const pct = vpCmpA.hasImage() ? vpCmpA.getZoomPercent() : vpCmpB.getZoomPercent();
-    $('cmp-zoom-label').textContent = `${pct}%`;
+    const activeVps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount);
+    activeVps.forEach((v) => v.setActualSize(false));
+    const leader = activeVps.find((v) => v.hasImage());
+    $('cmp-zoom-label').textContent = `${leader ? leader.getZoomPercent() : 100}%`;
   });
   $('btn-cmp-fit').addEventListener('click', () => {
-    vpCmpA.resetFit(false);
-    vpCmpB.resetFit(false);
+    const activeVps = [vpCmpA, vpCmpB, vpCmpC, vpCmpD].slice(0, cmpCount);
+    activeVps.forEach((v) => v.resetFit(false));
     $('cmp-zoom-label').textContent = '100%';
   });
 
@@ -4219,6 +4379,8 @@ function wireEvents() {
 
   ddCmpA = new EfDropdown($('dd-cmp-a'), () => void renderComparePair());
   ddCmpB = new EfDropdown($('dd-cmp-b'), () => void renderComparePair());
+  ddCmpC = new EfDropdown($('dd-cmp-c'), () => void renderComparePair());
+  ddCmpD = new EfDropdown($('dd-cmp-d'), () => void renderComparePair());
   ddGalleryDate = new EfDropdown($('dd-gallery-date'), (val) => {
     state.galleryDate = val || 'ALL';
     void loadGallery(true);
@@ -4237,6 +4399,26 @@ function wireEvents() {
       gallerySearchTimer = null;
       void loadGallery(true);
     }, 220);
+  });
+  $('btn-runs-refresh').addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('btn-runs-refresh');
+    btn.disabled = true;
+    try {
+      const snap = await callTool<any>('app_bootstrap');
+      imageCache.clear();
+      for (const k of Array.from(cardThumbCache.keys())) {
+        if (k.startsWith('run:')) cardThumbCache.delete(k);
+      }
+      metaReportCache.clear();
+      applySnapshot(snap);
+      void pollGlobalLiveStatus();
+      flashDone(btn);
+      showToast('对比记录已刷新');
+    } catch (err: any) {
+      showToast(err?.message || '刷新对比记录失败');
+    } finally {
+      btn.disabled = false;
+    }
   });
   $('btn-gallery-refresh').addEventListener('click', () => {
     void loadGallery(false);
@@ -4394,6 +4576,592 @@ function wireEvents() {
     }
   });
 
+  const hideCardHoverMenu = () => {
+    if (hoverMenuTimer) {
+      clearTimeout(hoverMenuTimer);
+      hoverMenuTimer = null;
+    }
+    const menu = document.getElementById('card-hover-menu');
+    if (menu) {
+      menu.classList.add('hidden');
+      menu.setAttribute('aria-hidden', 'true');
+    }
+    hoverMenuCtx = null;
+  };
+
+  const scheduleHideCardHoverMenu = () => {
+    if (hoverMenuTimer) clearTimeout(hoverMenuTimer);
+    hoverMenuTimer = window.setTimeout(() => hideCardHoverMenu(), 140);
+  };
+
+  const fetchMetaReportForCard = async (src: 'run' | 'gal', id: string): Promise<ComfyMetadataReport> => {
+    const cacheKey = `${src}:${id}`;
+    const hit = metaReportCache.get(cacheKey);
+    if (hit) return hit;
+
+    let res: { ok: boolean; report: ComfyMetadataReport };
+    if (src === 'run') {
+      const r = state.runs.find((x) => x.id === id);
+      if (!r) throw new Error('找不到对比记录');
+      res = await callTool('app_inspect_image_metadata', { runId: r.id });
+    } else {
+      const it = state.galleryItems.find((x) => x.id === id);
+      if (!it) throw new Error('找不到跑图记录');
+      if (it.runId) {
+        res = await callTool('app_inspect_image_metadata', { runId: it.runId, filename: it.filename });
+      } else if (it.localPath) {
+        res = await callTool('app_inspect_image_metadata', { imagePath: it.localPath, filename: it.filename });
+      } else if (it.promptId) {
+        res = await callTool('app_inspect_image_metadata', { promptId: it.promptId, filename: it.filename });
+      } else if (it.comfyImage) {
+        res = await callTool('app_inspect_image_metadata', { comfyImage: it.comfyImage, filename: it.filename });
+      } else {
+        throw new Error('该记录无可用图片来源');
+      }
+    }
+    if (!res?.report) throw new Error('未能解析到元数据');
+    if (metaReportCache.size > 80) {
+      const oldest = metaReportCache.keys().next().value;
+      if (oldest) metaReportCache.delete(oldest);
+    }
+    metaReportCache.set(cacheKey, res.report);
+    return res.report;
+  };
+
+  const applyPartialCaptureFromReport = (report: ComfyMetadataReport, mode: 'lora' | 'prompt' | 'seed' | 'all') => {
+    if (mode === 'all') {
+      if (report.promptGraph) {
+        return callTool('app_load_workflow', {
+          workflowJson: report.promptGraph,
+          workflowTitle: report.filename || report.presetName || '图片工作流',
+        }).then((snap) => {
+          applySnapshot(snap);
+          showToast(`已捕获全部工作流：${state.activeWorkflow.title}`);
+        });
+      }
+      if (report.rows.length > 0) {
+        state.draft.rows = structuredClone(report.rows);
+        syncActiveSlotRows();
+      }
+      if (report.positivePrompt) state.draft.prompt = report.positivePrompt;
+      if (report.negativePrompt) state.draft.negativePrompt = report.negativePrompt;
+      if (report.seed >= 0) {
+        state.draft.seed = report.seed;
+        state.draft.lockSeed = true;
+      }
+      renderAll(true);
+      scheduleSyncDraft();
+      showToast('已捕获图片中的 LoRA、提示词与种子');
+      return Promise.resolve();
+    }
+    if (mode === 'lora') {
+      if (report.rows.length === 0) {
+        showToast('该图片不含可捕获的 LoRA 数据');
+        return Promise.resolve();
+      }
+      state.draft.rows = structuredClone(report.rows);
+      syncActiveSlotRows();
+      renderAll(true);
+      scheduleSyncDraft();
+      showToast(`已仅捕获 LoRA（${report.rows.length} 个）`);
+      return Promise.resolve();
+    }
+    if (mode === 'prompt') {
+      if (!report.positivePrompt && !report.negativePrompt) {
+        showToast('该图片不含可捕获的提示词');
+        return Promise.resolve();
+      }
+      if (report.positivePrompt) state.draft.prompt = report.positivePrompt;
+      state.draft.negativePrompt = report.negativePrompt || '';
+      renderSeedAndPrompt();
+      scheduleSyncDraft();
+      showToast('已仅捕获提示词');
+      return Promise.resolve();
+    }
+    if (report.seed < 0) {
+      showToast('该图片不含有效种子');
+      return Promise.resolve();
+    }
+    state.draft.seed = report.seed;
+    state.draft.lockSeed = true;
+    renderSeedAndPrompt();
+    scheduleSyncDraft();
+    showToast(`已仅捕获种子：${report.seed}`);
+    return Promise.resolve();
+  };
+
+  const executeCopyFromReport = async (
+    report: ComfyMetadataReport,
+    mode: 'meta' | 'prompt' | 'lora' | 'json' | 'file' | 'neg',
+    triggerBtn?: HTMLElement | null,
+  ): Promise<boolean> => {
+    if (mode === 'meta') {
+      await copyTextToClipboard(report.summaryText);
+      flashDone(triggerBtn || null);
+      showToast('已复制图片元数据');
+      return true;
+    }
+    if (mode === 'prompt') {
+      if (!report.positivePrompt) {
+        showToast('无正向提示词可复制');
+        return false;
+      }
+      await copyTextToClipboard(report.positivePrompt);
+      flashDone(triggerBtn || null);
+      showToast('已复制正向提示词');
+      return true;
+    }
+    if (mode === 'neg') {
+      if (!report.negativePrompt) {
+        showToast('无反向提示词可复制');
+        return false;
+      }
+      await copyTextToClipboard(report.negativePrompt);
+      flashDone(triggerBtn || null);
+      showToast('已复制反向提示词');
+      return true;
+    }
+    if (mode === 'lora') {
+      if (!report.loraString) {
+        showToast('无启用的 LoRA 可复制');
+        return false;
+      }
+      await copyTextToClipboard(report.loraString);
+      flashDone(triggerBtn || null);
+      showToast('已复制 LoRA 串');
+      return true;
+    }
+    if (mode === 'json') {
+      if (!report.workflowJson) {
+        showToast('该图片不含工作流 JSON');
+        return false;
+      }
+      await copyTextToClipboard(report.workflowJson);
+      flashDone(triggerBtn || null);
+      showToast('已复制工作流 JSON');
+      return true;
+    }
+    if (!report.workflowJson) {
+      showToast('该图片不含可导出的工作流文件');
+      return false;
+    }
+    const triggerJsonDownload = () => {
+      const blob = new Blob([report.workflowJson!], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      triggerBrowserDownload(url, report.workflowFilename);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`已下载工作流文件：${report.workflowFilename}`);
+    };
+    if (IS_WEB_MODE && !IS_LOCAL_HOST) {
+      triggerJsonDownload();
+      flashDone(triggerBtn || null);
+      return true;
+    }
+    try {
+      const res = await callTool<{ copied: boolean; filename: string }>('app_copy_workflow_file', {
+        workflowJson: report.workflowJson,
+        filename: report.workflowFilename,
+      });
+      flashDone(triggerBtn || null);
+      showToast(`已复制工作流文件到剪贴板：${res.filename || report.workflowFilename}`);
+      return true;
+    } catch {
+      triggerJsonDownload();
+      return false;
+    }
+  };
+
+  const executeCardCapture = async (
+    src: 'run' | 'gal',
+    id: string,
+    mode: 'all' | 'lora' | 'prompt' | 'seed',
+    triggerBtn?: HTMLButtonElement | null,
+  ) => {
+    try {
+      if (src === 'run') {
+        const r = state.runs.find((x) => x.id === id);
+        if (!r) return;
+        if (mode === 'all') {
+          restoreRun(id);
+          flashDone(triggerBtn || null);
+          return;
+        }
+        if (mode === 'lora') {
+          state.draft.rows = structuredClone(r.rows);
+          if (r.slotRows && typeof r.slotRows === 'object') {
+            const slots = state.activeWorkflow.loraSlots || [];
+            if (slots.length >= 2 && slots.every((s) => Array.isArray(r.slotRows![s.slotId]))) {
+              state.draft.slotRows = structuredClone(r.slotRows);
+              state.draft.loraMode = r.loraMode === 'merged' && state.activeWorkflow.canMergeSlots ? 'merged' : 'slot';
+              if (state.draft.loraMode === 'slot') {
+                const pickId =
+                  r.activeLoraSlotId && slots.some((s) => s.slotId === r.activeLoraSlotId)
+                    ? r.activeLoraSlotId
+                    : slots[slots.length - 1].slotId;
+                state.draft.activeLoraSlotId = pickId;
+                state.draft.rows = structuredClone(state.draft.slotRows[pickId]);
+              }
+            }
+          }
+          syncActiveSlotRows();
+          renderAll(true);
+          scheduleSyncDraft();
+          flashDone(triggerBtn || null);
+          showToast(`已仅捕获 LoRA（${r.rows.length} 个）`);
+          return;
+        }
+        if (mode === 'prompt') {
+          if (r.fullPrompt) state.draft.prompt = r.fullPrompt;
+          if (typeof r.negativePrompt === 'string') state.draft.negativePrompt = r.negativePrompt;
+          renderSeedAndPrompt();
+          scheduleSyncDraft();
+          flashDone(triggerBtn || null);
+          showToast('已仅捕获提示词');
+          return;
+        }
+        state.draft.seed = r.seed;
+        state.draft.lockSeed = true;
+        renderSeedAndPrompt();
+        scheduleSyncDraft();
+        flashDone(triggerBtn || null);
+        showToast(`已仅捕获种子：${r.seed}`);
+        return;
+      }
+
+      const item = state.galleryItems.find((x) => x.id === id);
+      if (!item) return;
+      if (mode === 'all') {
+        await withButtonBusyLock(triggerBtn, async () => {
+          let snap: any;
+          if (item.localPath && item.hasGraph) {
+            snap = await callTool('app_load_workflow', { imagePath: item.localPath });
+          } else if (item.promptId) {
+            snap = await callTool('app_load_workflow', { historyPromptId: item.promptId });
+          } else {
+            throw new Error('该图片不含可捕获的工作流元数据');
+          }
+          applySnapshot(snap);
+        });
+        flashDone(triggerBtn || null);
+        showToast(`已捕获跑图：${state.activeWorkflow.title}`);
+        return;
+      }
+      await withButtonBusyLock(triggerBtn, async () => {
+        const report = await fetchMetaReportForCard('gal', id);
+        await applyPartialCaptureFromReport(report, mode);
+      });
+      flashDone(triggerBtn || null);
+    } catch (err: any) {
+      showToast(err?.message || '捕获失败');
+    }
+  };
+
+  const executeCardCopy = async (
+    src: 'run' | 'gal',
+    id: string,
+    mode: 'meta' | 'prompt' | 'lora' | 'json' | 'file',
+    triggerBtn?: HTMLButtonElement | null,
+  ) => {
+    try {
+      const copied = await withButtonBusyLock(triggerBtn, async () => {
+        const report = await fetchMetaReportForCard(src, id);
+        return executeCopyFromReport(report, mode, null);
+      });
+      if (copied) flashDone(triggerBtn || null);
+    } catch (err: any) {
+      showToast(err?.message || '复制失败');
+    }
+  };
+
+  const showCardHoverMenu = (trigger: HTMLElement) => {
+    const kind = trigger.dataset.hoverMenu as 'capture' | 'copy' | undefined;
+    const src = trigger.dataset.hsrc as 'run' | 'gal' | undefined;
+    const id = trigger.dataset.hid || '';
+    if (!kind || !src || !id || (trigger as HTMLButtonElement).disabled) return;
+    if (hoverMenuTimer) {
+      clearTimeout(hoverMenuTimer);
+      hoverMenuTimer = null;
+    }
+    const menu = document.getElementById('card-hover-menu');
+    if (!menu) return;
+    hoverMenuCtx = { kind, src, id, trigger };
+    const items = kind === 'capture'
+      ? [
+          { mode: 'all', label: '捕获全部' },
+          { mode: 'lora', label: '仅捕获 LoRA' },
+          { mode: 'prompt', label: '仅捕获提示词' },
+          { mode: 'seed', label: '仅捕获种子' },
+        ]
+      : [
+          { mode: 'meta', label: '复制图片元数据' },
+          { mode: 'prompt', label: '复制提示词（正向）' },
+          { mode: 'lora', label: '复制 LoRA 串' },
+          { mode: 'json', label: '复制工作流 JSON' },
+          { mode: 'file', label: '复制工作流文件' },
+        ];
+    menu.innerHTML = items
+      .map((it) => `<button class="chm-item" type="button" role="menuitem" data-chm-mode="${it.mode}">${esc(it.label)}</button>`)
+      .join('');
+    menu.classList.remove('hidden');
+    menu.setAttribute('aria-hidden', 'false');
+
+    const rect = trigger.getBoundingClientRect();
+    const mw = menu.offsetWidth || 160;
+    const mh = menu.offsetHeight || 120;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = rect.left;
+    if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
+    let top = rect.bottom + 4;
+    if (top + mh > vh - 8 && rect.top - mh - 4 >= 8) {
+      top = rect.top - mh - 4;
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  };
+
+  document.addEventListener('mouseover', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    const trigger = target.closest('[data-hover-menu]') as HTMLElement | null;
+    if (trigger) {
+      showCardHoverMenu(trigger);
+      return;
+    }
+    if (target.closest('#card-hover-menu')) {
+      if (hoverMenuTimer) {
+        clearTimeout(hoverMenuTimer);
+        hoverMenuTimer = null;
+      }
+      return;
+    }
+    if (hoverMenuCtx) scheduleHideCardHoverMenu();
+  });
+  $('card-hover-menu').addEventListener('mouseenter', () => {
+    if (hoverMenuTimer) {
+      clearTimeout(hoverMenuTimer);
+      hoverMenuTimer = null;
+    }
+  });
+  $('card-hover-menu').addEventListener('mouseleave', () => scheduleHideCardHoverMenu());
+  $('card-hover-menu').addEventListener('click', (e) => {
+    const item = (e.target as HTMLElement).closest('button[data-chm-mode]') as HTMLButtonElement | null;
+    if (!item || !hoverMenuCtx) return;
+    const ctx = hoverMenuCtx;
+    const mode = item.dataset.chmMode || '';
+    hideCardHoverMenu();
+    if (ctx.kind === 'capture') {
+      void executeCardCapture(ctx.src, ctx.id, mode as 'all' | 'lora' | 'prompt' | 'seed', ctx.trigger as HTMLButtonElement);
+    } else {
+      void executeCardCopy(ctx.src, ctx.id, mode as 'meta' | 'prompt' | 'lora' | 'json' | 'file', ctx.trigger as HTMLButtonElement);
+    }
+  });
+  window.addEventListener('scroll', () => hideCardHoverMenu(), true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideCardHoverMenu();
+  });
+
+  // Global drag-and-drop image metadata inspector
+  const stripPngIdatForMeta = async (file: File): Promise<string | null> => {
+    if (!file.name.toLowerCase().endsWith('.png') && file.type !== 'image/png') return null;
+    if (file.size <= 4 * 1024 * 1024) return null;
+    try {
+      const ab = await file.arrayBuffer();
+      const bytes = new Uint8Array(ab);
+      const view = new DataView(ab);
+      const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      for (let i = 0; i < 8; i++) if (bytes[i] !== sig[i]) return null;
+      const parts: Uint8Array[] = [bytes.slice(0, 8)];
+      let offset = 8;
+      while (offset + 8 <= bytes.length) {
+        const len = view.getUint32(offset, false);
+        const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+        const end = offset + 12 + len;
+        if (end > bytes.length) break;
+        if (type === 'IHDR' || type === 'tEXt' || type === 'iTXt' || type === 'zTXt' || type === 'IEND') {
+          parts.push(bytes.slice(offset, end));
+        }
+        if (type === 'IEND') break;
+        offset = end;
+      }
+      const total = parts.reduce((acc, p) => acc + p.length, 0);
+      const merged = new Uint8Array(total);
+      let pos = 0;
+      for (const p of parts) {
+        merged.set(p, pos);
+        pos += p.length;
+      }
+      let bin = '';
+      for (let i = 0; i < merged.length; i += 0x8000) {
+        bin += String.fromCharCode(...merged.subarray(i, i + 0x8000));
+      }
+      return `data:image/png;base64,${btoa(bin)}`;
+    } catch {
+      return null;
+    }
+  };
+
+  const renderMetaInspectorDialog = (report: ComfyMetadataReport, previewUrl: string | null) => {
+    activeMetaReport = report;
+    $('meta-eyebrow').textContent = `// METADATA INSPECTOR · ${report.format}`;
+    $('meta-title').textContent = report.filename || '图片工作流元数据';
+
+    const prevBox = $('meta-preview-box');
+    prevBox.innerHTML = previewUrl ? `<img src="${previewUrl}" alt="${esc(report.filename)}" />` : `<span class="fields">无预览图</span>`;
+
+    const pill = $('meta-status-pill');
+    if (report.hasApiWorkflow) {
+      pill.textContent = `API 工作流 · ${report.nodeCount} 节点`;
+      pill.classList.remove('is-empty');
+    } else if (report.hasUiWorkflow) {
+      pill.textContent = `UI 工作流 · ${report.nodeCount} 节点`;
+      pill.classList.remove('is-empty');
+    } else {
+      pill.textContent = '未检测到 ComfyUI 工作流';
+      pill.classList.add('is-empty');
+    }
+
+    const fileLines = [
+      report.width && report.height ? `尺寸：${report.width} × ${report.height}` : (report.latentWidth && report.latentHeight ? `潜空间：${report.latentWidth} × ${report.latentHeight}` : ''),
+      report.loraNodeLabel ? `LoRA 源：${report.loraNodeLabel}` : '',
+      report.hasSecondPass ? `二采：是（${report.secondPassSummary || '双采工作流'}）` : '',
+    ].filter(Boolean);
+    $('meta-file-info').textContent = fileLines.join('\n') || report.format;
+
+    const specs: Array<[string, string]> = [];
+    if (report.seed >= 0) specs.push(['Seed', String(report.seed)]);
+    if (report.sampler) {
+      const s = report.sampler;
+      if (s.samplerName) specs.push(['采样器', s.samplerName]);
+      if (s.scheduler) specs.push(['调度器', s.scheduler]);
+      if (s.steps !== undefined) specs.push(['步数', String(s.steps)]);
+      if (s.cfg !== undefined) specs.push(['CFG', String(s.cfg)]);
+      if (s.denoise !== undefined) specs.push(['Denoise', String(s.denoise)]);
+    }
+    report.models.forEach((m) => specs.push([m.role, displayName(m.name)]));
+    $('meta-specs').innerHTML = specs.length > 0
+      ? specs.map(([k, v]) => `<span class="meta-spec-tag" title="${esc(v)}"><strong>${esc(k)}</strong> ${esc(v)}</span>`).join('')
+      : `<span class="fields">无基础采样参数</span>`;
+
+    const loraEl = $('meta-lora-list');
+    loraEl.innerHTML = report.rows.length > 0
+      ? report.rows.map((r) => `<span class="meta-lora-chip${r.on ? '' : ' is-off'}" title="${esc(r.id)}"><span>${esc(displayName(r.id))}</span><span class="meta-lora-w">${r.w.toFixed(2)}</span></span>`).join('')
+      : `<span class="fields">未检测到 LoRA</span>`;
+
+    $('meta-pos-prompt').textContent = report.positivePrompt || '（无正向提示词）';
+    $('meta-neg-section').classList.toggle('hidden', !report.negativePrompt);
+    $('meta-neg-prompt').textContent = report.negativePrompt || '';
+
+    const jsonPre = $('meta-json-pre');
+    if (report.workflowJson) {
+      jsonPre.textContent = report.workflowJson.length > 80000
+        ? `${report.workflowJson.slice(0, 80000)}\n...（已截断预览，复制/导出包含完整内容）`
+        : report.workflowJson;
+    } else {
+      jsonPre.textContent = '（无工作流 JSON）';
+    }
+
+    $('btn-meta-copy-lora').toggleAttribute('disabled', !report.loraString);
+    $('btn-meta-copy-pos').toggleAttribute('disabled', !report.positivePrompt);
+    $('btn-meta-copy-neg').toggleAttribute('disabled', !report.negativePrompt);
+    $('btn-meta-copy-json').toggleAttribute('disabled', !report.workflowJson);
+    $('btn-meta-copy-file').toggleAttribute('disabled', !report.workflowJson);
+    $('btn-meta-cap-lora').toggleAttribute('disabled', report.rows.length === 0);
+    $('btn-meta-cap-prompt').toggleAttribute('disabled', !report.positivePrompt && !report.negativePrompt);
+    $('btn-meta-cap-seed').toggleAttribute('disabled', report.seed < 0);
+    $('btn-meta-cap-all').toggleAttribute('disabled', !report.hasApiWorkflow && report.rows.length === 0 && !report.positivePrompt && report.seed < 0);
+  };
+
+  const inspectDroppedImageFile = async (file: File) => {
+    if (activeMetaPreviewUrl) URL.revokeObjectURL(activeMetaPreviewUrl);
+    activeMetaPreviewUrl = URL.createObjectURL(file);
+    $('meta-title').textContent = file.name;
+    $('meta-preview-box').innerHTML = `<img src="${activeMetaPreviewUrl}" alt="${esc(file.name)}" />`;
+    $('meta-status-pill').textContent = '解析中…';
+    $('meta-status-pill').classList.remove('is-empty');
+    $('meta-file-info').textContent = `${formatFileSize(file.size)}`;
+    $('meta-specs').innerHTML = '';
+    $('meta-lora-list').innerHTML = '';
+    $('meta-pos-prompt').textContent = '';
+    $('meta-neg-section').classList.add('hidden');
+    $('meta-json-pre').textContent = '';
+    openDialog('dlg-meta');
+
+    try {
+      let dataUri = await stripPngIdatForMeta(file);
+      if (!dataUri) {
+        dataUri = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('读取图片失败'));
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+      }
+      const res = await callTool<{ ok: boolean; report: ComfyMetadataReport }>('app_inspect_image_metadata', {
+        imageDataUri: dataUri,
+        filename: file.name,
+      });
+      renderMetaInspectorDialog(res.report, activeMetaPreviewUrl);
+    } catch (err: any) {
+      $('meta-status-pill').textContent = '解析失败';
+      $('meta-status-pill').classList.add('is-empty');
+      $('meta-pos-prompt').textContent = err?.message || '无法解析图片元数据';
+      showToast(err?.message || '解析图片元数据失败');
+    }
+  };
+
+  const isFileDrag = (e: DragEvent) =>
+    Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
+  const shouldIgnoreGlobalDrop = () => Boolean(($('dlg-exemplar') as HTMLDialogElement).open);
+
+  window.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e) || shouldIgnoreGlobalDrop()) return;
+    e.preventDefault();
+    globalDragDepth++;
+    $('global-drop-overlay').classList.remove('hidden');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!isFileDrag(e) || shouldIgnoreGlobalDrop()) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!isFileDrag(e)) return;
+    globalDragDepth = Math.max(0, globalDragDepth - 1);
+    if (globalDragDepth === 0) {
+      $('global-drop-overlay').classList.add('hidden');
+    }
+  });
+  window.addEventListener('drop', (e) => {
+    if (!isFileDrag(e) || shouldIgnoreGlobalDrop()) return;
+    e.preventDefault();
+    globalDragDepth = 0;
+    $('global-drop-overlay').classList.add('hidden');
+    const file = Array.from(e.dataTransfer?.files || []).find(
+      (f) => f.type.startsWith('image/') || /\.(png|webp|jpe?g)$/i.test(f.name),
+    );
+    if (!file) {
+      showToast('请拖入 PNG / WebP / JPEG 图片文件');
+      return;
+    }
+    void inspectDroppedImageFile(file);
+  });
+
+  $('btn-meta-copy-pos').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'prompt', $('btn-meta-copy-pos')));
+  $('btn-meta-copy-neg').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'neg', $('btn-meta-copy-neg')));
+  $('btn-meta-copy-lora').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'lora', $('btn-meta-copy-lora')));
+  $('btn-meta-copy-meta').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'meta', $('btn-meta-copy-meta')));
+  $('btn-meta-copy-json').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'json', $('btn-meta-copy-json')));
+  $('btn-meta-copy-file').addEventListener('click', () => activeMetaReport && void executeCopyFromReport(activeMetaReport, 'file', $('btn-meta-copy-file')));
+  $('btn-meta-cap-lora').addEventListener('click', () => activeMetaReport && void applyPartialCaptureFromReport(activeMetaReport, 'lora'));
+  $('btn-meta-cap-prompt').addEventListener('click', () => activeMetaReport && void applyPartialCaptureFromReport(activeMetaReport, 'prompt'));
+  $('btn-meta-cap-seed').addEventListener('click', () => activeMetaReport && void applyPartialCaptureFromReport(activeMetaReport, 'seed'));
+  $('btn-meta-cap-all').addEventListener('click', async () => {
+    if (!activeMetaReport) return;
+    await applyPartialCaptureFromReport(activeMetaReport, 'all');
+    closeDialog('dlg-meta');
+  });
+
   $('gallery-strip').addEventListener('click', async (e) => {
     if (galleryBatchMode) {
       const card = (e.target as HTMLElement).closest('.run-card[data-gal]') as HTMLElement | null;
@@ -4473,28 +5241,30 @@ function wireEvents() {
     }
 
     if (act === 'capture') {
-      const btn = el as HTMLButtonElement;
-      const origText = btn.textContent || '捕获';
-      btn.disabled = true;
-      btn.textContent = '捕获中…';
-      try {
-        let snap: any;
-        if (item.localPath && item.hasGraph) {
-          snap = await callTool('app_load_workflow', { imagePath: item.localPath });
-        } else if (item.promptId) {
-          snap = await callTool('app_load_workflow', { historyPromptId: item.promptId });
-        } else {
-          throw new Error('该图片不含可捕获的工作流元数据');
-        }
-        applySnapshot(snap);
-        flashDone(btn);
-        showToast(`已捕获跑图：${state.activeWorkflow.title}`);
-      } catch (err: any) {
-        showToast(err?.message || '捕获失败');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = origText;
+      await executeCardCapture('gal', item.id, 'all', el as HTMLButtonElement);
+      return;
+    }
+
+    if (act === 'flow') {
+      if (item.runId) {
+        state.flowRunId = item.runId;
+        state.flowSelectedKey = `run:${item.runId}`;
+      } else if (item.promptId) {
+        state.flowSelectedKey = `prompt:${item.promptId}`;
+      } else {
+        return;
       }
+      await switchMode('flow');
+      return;
+    }
+
+    if (act === 'copymeta') {
+      await executeCardCopy('gal', item.id, 'meta', el as HTMLButtonElement);
+      return;
+    }
+
+    if (act === 'collect') {
+      await openCollectExemplarDialog(item.runId || null, item.runId ? null : item);
       return;
     }
 
@@ -5631,8 +6401,33 @@ function wireEvents() {
       await abortTask({ runId: id, triggerBtn: el as HTMLButtonElement });
       return;
     }
-    if (act === 'restore') restoreRun(id);
-    else if (act === 'fullpass') {
+    if (act === 'capture' || act === 'restore') {
+      await executeCardCapture('run', id, 'all', el as HTMLButtonElement);
+    } else if (act === 'saveas') {
+      const r = state.runs.find((x) => x.id === id);
+      if (!r || !r.hasImage) return;
+      await handleSaveImageAsAction(
+        {
+          imagePath: r.localOutputPath || undefined,
+          comfyImageRef: !r.localOutputPath ? (r.comfyImage || undefined) : undefined,
+          filename: r.localOutputPath ? norm(r.localOutputPath).split('/').pop() || `${r.presetName}.png` : (r.comfyImage?.filename || `${r.presetName}.png`),
+        },
+        el as HTMLButtonElement,
+      );
+    } else if (act === 'copyimg') {
+      const r = state.runs.find((x) => x.id === id);
+      if (!r || !r.hasImage) return;
+      await handleCopyImageAction(
+        {
+          imagePath: r.localOutputPath || undefined,
+          comfyImageRef: !r.localOutputPath ? (r.comfyImage || undefined) : undefined,
+          filename: r.localOutputPath ? norm(r.localOutputPath).split('/').pop() || `${r.presetName}.png` : (r.comfyImage?.filename || `${r.presetName}.png`),
+        },
+        el as HTMLButtonElement,
+      );
+    } else if (act === 'copymeta') {
+      await executeCardCopy('run', id, 'meta', el as HTMLButtonElement);
+    } else if (act === 'fullpass') {
       try {
         const res = await callTool<{ runs: RunRecord[] }>('app_submit_run', {
           mode: 'single',
@@ -5686,18 +6481,53 @@ function wireEvents() {
       }
     } else if (act === 'collect') await openCollectExemplarDialog(id);
     else if (act === 'delete') {
+      const btn = el as HTMLButtonElement;
+      if (runsConfirmId !== id || btn.dataset.confirmDelete !== '1') {
+        document.querySelectorAll('#runs-strip button[data-ract="delete"].is-confirming').forEach((prev) => {
+          prev.classList.remove('is-confirming');
+          (prev as HTMLButtonElement).dataset.confirmDelete = '0';
+          prev.textContent = '删除';
+        });
+        if (runsConfirmTimer) clearTimeout(runsConfirmTimer);
+        runsConfirmId = id;
+        btn.dataset.confirmDelete = '1';
+        btn.classList.add('is-confirming');
+        btn.textContent = '确认删除';
+        runsConfirmTimer = window.setTimeout(() => {
+          runsConfirmTimer = null;
+          if (runsConfirmId === id) {
+            runsConfirmId = '';
+            btn.dataset.confirmDelete = '0';
+            btn.classList.remove('is-confirming');
+            btn.textContent = '删除';
+          }
+        }, 3500);
+        return;
+      }
+      if (runsConfirmTimer) {
+        clearTimeout(runsConfirmTimer);
+        runsConfirmTimer = null;
+      }
+      runsConfirmId = '';
+      btn.disabled = true;
+      btn.textContent = '删除中…';
       const removed = state.runs.find((r) => r.id === id);
       try {
         await callTool('app_delete_run', { runId: id });
         state.runs = state.runs.filter((r) => r.id !== id);
         imageCache.delete(id);
         cardThumbCache.delete(`run:${id}`);
+        metaReportCache.delete(`run:${id}`);
         if (attachedRunIds.delete(id)) {
           syncAllAttachedContext().catch(() => {});
         }
         renderRuns();
         showToast(removed ? `已删除对比记录 #${pad2(removed.index)}` : '已删除对比记录');
       } catch (err: any) {
+        btn.disabled = false;
+        btn.dataset.confirmDelete = '0';
+        btn.classList.remove('is-confirming');
+        btn.textContent = '删除';
         showToast(err?.message || '删除失败');
       }
     }
@@ -5711,6 +6541,14 @@ function wireEvents() {
   });
   $('cmp-restore-b').addEventListener('click', () => {
     restoreRun(ddCmpB.getValue());
+    closeDialog('dlg-compare');
+  });
+  $('cmp-restore-c').addEventListener('click', () => {
+    restoreRun(ddCmpC.getValue());
+    closeDialog('dlg-compare');
+  });
+  $('cmp-restore-d').addEventListener('click', () => {
+    restoreRun(ddCmpD.getValue());
     closeDialog('dlg-compare');
   });
 
@@ -6223,11 +7061,13 @@ function wireEvents() {
       showToast('请填写标题并选择构图与玩法');
       return;
     }
-    if (!exemplarSourceRunId && !exemplarUploadDataUri && !imagePath) {
+    if (!exemplarSourceRunId && !exemplarSourceGalId && !exemplarUploadDataUri && !imagePath) {
       showToast('请先选择要上传的图片，或填写图片路径');
       return;
     }
     const uploadedUri = exemplarUploadDataUri;
+    const galItem = exemplarSourceGalId ? state.galleryItems.find((x) => x.id === exemplarSourceGalId) : null;
+    const hasPresetSrc = Boolean(exemplarSourceRunId || galItem);
     try {
       const res = await callTool<{
         exemplar: CompositionExemplar;
@@ -6238,9 +7078,10 @@ function wireEvents() {
         title,
         note: note || undefined,
         runId: exemplarSourceRunId || undefined,
-        imageDataUri: exemplarSourceRunId ? undefined : (uploadedUri || undefined),
-        fileName: exemplarSourceRunId ? undefined : (exemplarUploadFileName || undefined),
-        imagePath: (exemplarSourceRunId || uploadedUri) ? undefined : imagePath,
+        imageDataUri: hasPresetSrc ? undefined : (uploadedUri || undefined),
+        fileName: hasPresetSrc ? undefined : (exemplarUploadFileName || undefined),
+        imagePath: (exemplarSourceRunId || uploadedUri) ? undefined : (galItem?.localPath || imagePath || undefined),
+        comfyImage: (!exemplarSourceRunId && !uploadedUri && galItem && !galItem.localPath && galItem.comfyImage) ? galItem.comfyImage : undefined,
       });
       if (uploadedUri && res.exemplar?.imagePath) {
         atlasImageCache.set(res.exemplar.imagePath, uploadedUri);
@@ -7636,14 +8477,17 @@ async function handleExemplarFile(file: File) {
   }
 }
 
-async function openCollectExemplarDialog(runId: string | null) {
+async function openCollectExemplarDialog(runId: string | null, galItem: GalleryItem | null = null) {
   await ensureCompositionData();
   exemplarSourceRunId = runId;
+  exemplarSourceGalId = galItem ? galItem.id : null;
   resetExemplarUpload();
   const run = runId ? state.runs.find((r) => r.id === runId) : null;
-  $('ex-dlg-title').textContent = run ? `收录跑图 #${pad2(run.index)} 为模范` : '添加本地模范样图';
-  $('ex-path-wrap').classList.toggle('hidden', Boolean(run));
-  $<HTMLInputElement>('ex-input-title').value = run ? run.presetName : '';
+  $('ex-dlg-title').textContent = run
+    ? `收录跑图 #${pad2(run.index)} 为模范`
+    : (galItem ? `收录「${galItem.title}」为模范` : '添加本地模范样图');
+  $('ex-path-wrap').classList.toggle('hidden', Boolean(run || galItem));
+  $<HTMLInputElement>('ex-input-title').value = run ? run.presetName : (galItem ? galItem.title : '');
   $<HTMLInputElement>('ex-input-path').value = '';
   $<HTMLInputElement>('ex-input-note').value = '';
 
